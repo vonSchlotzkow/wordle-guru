@@ -1,0 +1,72 @@
+"""Services orchestrate functionalities in presentation-independent form."""
+
+from collections.abc import Iterable
+from io import StringIO
+from logging import getLogger
+from typing import NamedTuple
+
+from diskcache import Cache
+from httpx import Client
+
+logger = getLogger(__name__)
+
+
+class Word(NamedTuple):
+    """Entry of wordlist."""
+
+    word: str
+    count: int
+
+
+DICTIONARY = {
+    "de": "https://raw.githubusercontent.com/wolfgarbe/SymSpell/refs/heads/master/SymSpell.FrequencyDictionary/de-100k.txt",
+}
+
+
+cache = Cache(".local-cache")
+
+
+@cache.memoize()
+def get_raw_dictionary(lang: str) -> str:
+    return Client().get(DICTIONARY[lang]).raise_for_status().text
+
+
+def parse_dictionary(rawdict: str) -> Iterable[Word]:
+    buf = StringIO(rawdict)
+    return (
+        Word(t[0], int(t[1]))
+        for t in (line.strip().split(" ") for line in buf.readlines())
+    )
+
+
+def filter_length(wordlist: Iterable[Word], allowed_length: int) -> Iterable[Word]:
+    if allowed_length:
+        return (w for w in wordlist if len(w.word) == allowed_length)
+    return wordlist
+
+
+def filter_nonascii(wordlist: Iterable[Word]) -> Iterable[Word]:
+    return (w for w in wordlist if w.word.isascii())
+
+
+def process_raw_dictionary(
+    rawdict: str, allowed_length: int, *, asciionly: bool
+) -> Iterable[Word]:
+    wordlist = parse_dictionary(rawdict=rawdict)
+    filtered_wordlist = filter_length(wordlist=wordlist, allowed_length=allowed_length)
+    if asciionly:
+        return filter_nonascii(wordlist=filtered_wordlist)
+    return filtered_wordlist
+
+
+@cache.memoize()
+def processed_dictionary(
+    lang: str, allowed_length: int, *, asciionly: bool
+) -> list[Word]:
+    return list(
+        process_raw_dictionary(
+            get_raw_dictionary(lang=lang),
+            allowed_length=allowed_length,
+            asciionly=asciionly,
+        )
+    )

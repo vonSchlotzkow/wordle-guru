@@ -1,0 +1,15 @@
+# application-specific files
+.local-cache/
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.coverage
+
+# Virtual environments
+.venv
+.vscode/
