@@ -25,6 +25,16 @@ tbd = cyclopts.Group("not implemented yet")
 
 
 @app.command()
+def word_list(
+    lang: str, wordlength: int = 5, *, asciionly: bool = False
+) -> list[tuple[str, int]]:
+    """List words and their frequency in the corpus."""
+    return services.processed_dictionary(
+        lang=lang, allowed_length=wordlength, asciionly=asciionly
+    )
+
+
+@app.command()
 def letter_frequency(
     lang: str, wordlength: int = 5, *, asciionly: bool = False
 ) -> list[tuple[str, int]]:
