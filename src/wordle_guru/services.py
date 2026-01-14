@@ -46,7 +46,7 @@ def filter_length(wordlist: Iterable[Word], allowed_length: int) -> Iterable[Wor
 
 
 def filter_nonascii(wordlist: Iterable[Word]) -> Iterable[Word]:
-    return (w for w in wordlist if w.word.isascii())
+    return (w for w in wordlist if w.word.isascii() and w.word.isalpha())
 
 
 def process_raw_dictionary(
