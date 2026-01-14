@@ -2,9 +2,9 @@
 
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from io import StringIO
 from logging import getLogger
-from typing import NamedTuple
 
 from diskcache import Cache
 from httpx import Client
@@ -12,7 +12,8 @@ from httpx import Client
 logger = getLogger(__name__)
 
 
-class Word(NamedTuple):
+@dataclass()
+class Word:
     """Entry of wordlist."""
 
     word: str
