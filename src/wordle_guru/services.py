@@ -24,10 +24,11 @@ DICTIONARY = {
 }
 
 
-cache = Cache(".local-cache")
+http_cache = Cache(".local-cache/http")
+calc_cache = Cache(".local-cache/calc")
 
 
-@cache.memoize()
+@http_cache.memoize()
 def get_raw_dictionary(lang: str) -> str:
     return Client().get(DICTIONARY[lang]).raise_for_status().text
 
@@ -60,6 +61,7 @@ def process_raw_dictionary(
     return filtered_wordlist
 
 
+@calc_cache.memoize(typed=True)
 def processed_dictionary(
     lang: str, allowed_length: int, *, asciionly: bool
 ) -> list[Word]:
