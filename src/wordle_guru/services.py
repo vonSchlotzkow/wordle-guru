@@ -1,5 +1,6 @@
 """Services orchestrate functionalities in presentation-independent form."""
 
+from collections import Counter
 from collections.abc import Iterable
 from io import StringIO
 from logging import getLogger
@@ -34,7 +35,7 @@ def get_raw_dictionary(lang: str) -> str:
 def parse_dictionary(rawdict: str) -> Iterable[Word]:
     buf = StringIO(rawdict)
     return (
-        Word(t[0], int(t[1]))
+        Word(word=t[0], count=int(t[1]))
         for t in (line.strip().split(" ") for line in buf.readlines())
     )
 
@@ -59,7 +60,6 @@ def process_raw_dictionary(
     return filtered_wordlist
 
 
-@cache.memoize()
 def processed_dictionary(
     lang: str, allowed_length: int, *, asciionly: bool
 ) -> list[Word]:
@@ -70,3 +70,10 @@ def processed_dictionary(
             asciionly=asciionly,
         )
     )
+
+
+def calculate_frequencies(wordlist: Iterable[Word]) -> Counter[str]:
+    c = Counter()
+    for w in wordlist:
+        c.update(w.word)
+    return c

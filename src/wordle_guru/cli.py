@@ -25,7 +25,9 @@ tbd = cyclopts.Group("not implemented yet")
 
 
 @app.command()
-def letter_frequency(lang: str, wordlength: int = 5, *, asciionly: bool = False) -> int:
+def letter_frequency(
+    lang: str, wordlength: int = 5, *, asciionly: bool = False
+) -> list[tuple[str, int]]:
     """List relative frequency of characters in the selected language.
 
     freqeuency relative to:
@@ -34,12 +36,11 @@ def letter_frequency(lang: str, wordlength: int = 5, *, asciionly: bool = False)
     - in n-letter words, independent of frequency of words
     - in n-letter words, excluding given characters
     """
-    app.console.print(
-        services.processed_dictionary(
-            lang=lang, allowed_length=wordlength, asciionly=asciionly
-        )
+    wordlist = services.processed_dictionary(
+        lang=lang, allowed_length=wordlength, asciionly=asciionly
     )
-    return 0
+
+    return services.calculate_frequencies(wordlist=wordlist).most_common()
 
 
 def cli() -> int:
