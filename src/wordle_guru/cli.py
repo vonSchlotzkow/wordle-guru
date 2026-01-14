@@ -35,6 +35,30 @@ def word_list(
 
 
 @app.command()
+def is_in_wordlist(
+    lang: str, word: str, wordlength: int = 5, *, asciionly: bool = False
+) -> bool:
+    if len(word) != wordlength:
+        logger.warning(
+            "Wrong wordlength: length of '%s' is %i, not %i.",
+            word,
+            len(word),
+            wordlength,
+        )
+    wordlist = [
+        w.word
+        for w in services.processed_dictionary(
+            lang=lang, allowed_length=wordlength, asciionly=asciionly
+        )
+    ]
+    if word in wordlist:
+        app.console.print(f"'{word}' is contained in the wordlist.")
+        return True
+    app.console.print(f"'{word}' is NOT contained in the wordlist.")
+    return False
+
+
+@app.command()
 def letter_frequency(
     lang: str, wordlength: int = 5, *, asciionly: bool = False
 ) -> list[tuple[str, int]]:
