@@ -2,22 +2,15 @@
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 from io import StringIO
 from logging import getLogger
 
 from diskcache import Cache
 from httpx import Client
 
+from wordle_guru.model import Word
+
 logger = getLogger(__name__)
-
-
-@dataclass()
-class Word:
-    """Entry of wordlist."""
-
-    word: str
-    count: int
 
 
 dict_base_url = "https://raw.githubusercontent.com/wolfgarbe/SymSpell/refs/heads/master/SymSpell.FrequencyDictionary/"
