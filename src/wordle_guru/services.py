@@ -20,8 +20,16 @@ class Word:
     count: int
 
 
+dict_base_url = "https://raw.githubusercontent.com/wolfgarbe/SymSpell/refs/heads/master/SymSpell.FrequencyDictionary/"
 DICTIONARY = {
-    "de": "https://raw.githubusercontent.com/wolfgarbe/SymSpell/refs/heads/master/SymSpell.FrequencyDictionary/de-100k.txt",
+    "de": f"{dict_base_url}de-100k.txt",
+    "en": f"{dict_base_url}en-80k.txt",
+    "es": f"{dict_base_url}es-100l.txt",
+    "fr": f"{dict_base_url}fr-100k.txt",
+    "he": f"{dict_base_url}he-100k.txt",
+    "it": f"{dict_base_url}it-100k.txt",
+    "ru": f"{dict_base_url}ru-100k.txt",
+    "zh": f"{dict_base_url}zh-50k.txt",
 }
 
 
