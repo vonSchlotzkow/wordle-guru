@@ -61,7 +61,7 @@ def is_in_wordlist(
 @app.command()
 def letter_frequency(
     lang: str, wordlength: int = 5, *, asciionly: bool = False
-) -> list[tuple[str, int]]:
+) -> dict[str, float]:
     """List relative frequency of characters in the selected language.
 
     freqeuency relative to:
@@ -74,7 +74,9 @@ def letter_frequency(
         lang=lang, allowed_length=wordlength, asciionly=asciionly
     )
 
-    return services.calculate_frequencies(wordlist=wordlist).most_common()
+    counter = services.calculate_frequencies(wordlist=wordlist)
+
+    return services.letter_occurance_probability(counter)
 
 
 def cli() -> int:

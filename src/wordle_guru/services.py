@@ -81,3 +81,8 @@ def calculate_frequencies(wordlist: Iterable[Word]) -> Counter[str]:
     for w in wordlist:
         c.update(w.word)
     return c
+
+
+def letter_occurance_probability(c: Counter[str]) -> dict[str, float]:
+    total = c.total()
+    return {letter[0]: float(letter[1] / total) for letter in c.most_common()}
