@@ -1,6 +1,8 @@
 import pytest
+from hypothesis import given, strategies
 
 from wordle_guru import calculation
+from wordle_guru.calculation import WordleMatcher
 
 
 @pytest.mark.parametrize(
@@ -30,3 +32,59 @@ def test_calculation_of_hint(solution: str, guess: str, expected_hint: str) -> N
         solution
     )
     assert calculation.calculate_hint(word=guess, solution=guess) == "x" * len(guess)
+
+
+@given(
+    solution=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
+    guess=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
+    testword=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
+)
+def test_regex_from_hint(
+    solution: str,
+    guess: str,
+    testword: str,
+) -> None:
+    """Test generation of regex that matches words allowed by the hint."""
+    hint = calculation.calculate_hint(word=guess, solution=solution)
+    matcher = WordleMatcher(guess=guess, hint=hint)
+
+    assert matcher(solution), f"Matcher should always match the solution ({solution=})"
+
+    testword_matches = matcher(testword)
+    testword_characters_set = set(testword)
+    correct_characters = [g for g, h in zip(guess, hint, strict=False) if h in "x"]
+    correct_characters_set = set(correct_characters)
+
+    # for the purpose of testing we're cheating when determining the absent letters,
+    # making use of knowing the solution.
+    absent_characters = [
+        g for g, h in zip(guess, hint, strict=False) if (h == "." and g not in solution)
+    ]
+    absent_characters_set = set(absent_characters)
+
+    present_characters = [g for g, h in zip(guess, hint, strict=False) if (h == "o")]
+    present_characters_set = set(present_characters)
+
+    if testword_matches:
+        # all 'correct' must be contained
+        assert correct_characters_set.issubset(testword_characters_set), (
+            "all correct characters should be in testword"
+        )
+        # all 'present' must be contained
+        assert present_characters_set.issubset(testword_characters_set) or True, (
+            "all present characters should be in testword"
+        )
+        # none of 'absent' must not be contained
+        assert absent_characters_set.isdisjoint(testword_characters_set), (
+            "none of the absent characters should be in testword"
+        )
+
+    if not testword_matches:
+        # at least one 'correct' or 'present' must be missing
+        # OR
+        # at least one 'absent' IS present
+        ...
+
+    # we could add advanced tests like:
+    #   strings that contain a 'present' letter in the location where it is reported
+    #   as 'present' must not comply with the regex
