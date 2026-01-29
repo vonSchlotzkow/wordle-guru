@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from . import services
+from . import config, services
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,10 @@ tbd = cyclopts.Group("not implemented yet")
 
 @app.command()
 def word_list(
-    lang: str, wordlength: int = 5, *, asciionly: bool = False
+    lang: str = config.lang,
+    wordlength: int = config.wordlength,
+    *,
+    asciionly: bool = config.asciionly,
 ) -> list[tuple[str, int]]:
     """List words and their frequency in the corpus."""
     return services.processed_dictionary(
@@ -36,7 +39,11 @@ def word_list(
 
 @app.command()
 def is_in_wordlist(
-    lang: str, word: str, wordlength: int = 5, *, asciionly: bool = False
+    word: str,
+    lang: str = config.lang,
+    wordlength: int = config.wordlength,
+    *,
+    asciionly: bool = config.asciionly,
 ) -> bool:
     if len(word) != wordlength:
         logger.warning(
@@ -60,7 +67,10 @@ def is_in_wordlist(
 
 @app.command()
 def letter_frequency(
-    lang: str, wordlength: int = 5, *, asciionly: bool = False
+    lang: str = config.lang,
+    wordlength: int = config.wordlength,
+    *,
+    asciionly: bool = config.asciionly,
 ) -> dict[str, float]:
     """List relative frequency of characters in the selected language.
 
@@ -83,5 +93,5 @@ def cli() -> int:
     """Entrypoint for commandline application."""
     logging.getLogger("markdown_it").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    logging.basicConfig(level=logging.DEBUG)
+    logging.basicConfig(level=config.loglevel)
     return app()
