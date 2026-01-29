@@ -2,8 +2,10 @@
 
 import logging
 import sys
+from typing import Annotated
 
 from . import config, services
+from .calculation import WordleMatcher
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,31 @@ def word_list(
     return services.processed_dictionary(
         lang=lang, allowed_length=wordlength, asciionly=asciionly
     )
+
+
+@app.command()
+def suggest(
+    guess_hint: list[
+        Annotated[WordleMatcher, cyclopts.Parameter(n_tokens=2, accepts_keys=False)]
+    ],
+    lang: str = config.lang,
+    top_x: int | None = None,
+    *,
+    asciionly: bool = config.asciionly,
+) -> list[tuple[str, int]]:
+    """Suggest most likely words which fit guess and hint."""
+    wordlength = len(guess_hint[0].guess)
+    app.console.log(config, [matcher.regexes for matcher in guess_hint])
+
+    processed_dict = services.processed_dictionary(
+        lang=lang, allowed_length=wordlength, asciionly=asciionly
+    )
+
+    wordlist = [
+        w.word for w in processed_dict if all(matcher(w.word) for matcher in guess_hint)
+    ]
+
+    return sorted(wordlist[:top_x])
 
 
 @app.command()
