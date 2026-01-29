@@ -51,7 +51,7 @@ def suggest(
 ) -> list[tuple[str, int]]:
     """Suggest most likely words which fit guess and hint."""
     wordlength = len(guess_hint[0].guess)
-    app.console.log(config, [matcher.regexes for matcher in guess_hint])
+    app.console.log(config, [(matcher.guess, matcher.hint) for matcher in guess_hint])
 
     processed_dict = services.processed_dictionary(
         lang=lang, allowed_length=wordlength, asciionly=asciionly

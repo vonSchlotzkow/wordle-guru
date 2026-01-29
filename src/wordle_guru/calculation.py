@@ -35,10 +35,16 @@ class WordleMatcher:
             raise ValueError(msg)
         self.guess = guess
         self.hint = hint
+        self.wordlength = len(guess)
         self.correct_characters_set = {
             c
             for c, h in zip(self.guess, self.hint, strict=False)
             if h == LetterState.CORRECT
+        }
+        self.present_characters_set = {
+            c
+            for c, h in zip(self.guess, self.hint, strict=False)
+            if h == LetterState.PRESENT
         }
         self.correct_or_present_characters_set = {
             c
@@ -51,33 +57,36 @@ class WordleMatcher:
             if (h == "." and c not in self.correct_or_present_characters_set)
         }
 
-        self.regexes = [
-            self._create_regex_for_correct_characters(),
-            self._create_regex_for_absent_characters(),
-            self._create_regex_for_present_characters(),
+        self.submatchers = [
+            self._create_callable_for_correct_characters(),
+            self._create_callable_for_absent_characters(),
+            self._create_callable_for_present_characters(),
         ]
 
     def __call__(self, word: str) -> bool:
         """Match 'word' against criteria derived from guess and hint."""
-        return all(r.fullmatch(word) for r in self.regexes)
+        return all(matcher(word) for matcher in self.submatchers)
 
-    def _create_regex_for_correct_characters(self) -> re.Pattern:
+    def _create_callable_for_correct_characters(self) -> re.Pattern:
         inner_regex = "".join(
             [
                 (c if h == "x" else ".")
                 for c, h in zip(self.guess, self.hint, strict=False)
             ]
         )
-        return re.compile(f"^{inner_regex}$")
+        rex = re.compile(f"^{inner_regex}$")
+        return lambda word: rex.fullmatch(word)
 
-    def _create_regex_for_present_characters(self) -> re.Pattern:
-        # TODO: this is just a dummy
-        return re.compile(".*")
+    def _create_callable_for_present_characters(self) -> re.Pattern:
+        # overly simple: just make sure the present characters are all present,
+        # don't care about position
+        return lambda word: self.present_characters_set.issubset(word)
 
-    def _create_regex_for_absent_characters(self) -> re.Pattern:
+    def _create_callable_for_absent_characters(self) -> re.Pattern:
         if self.absent_characters_set:
             absent_characters = "".join(self.absent_characters_set)
             inner_regex = f"[^{absent_characters}]"
         else:
             inner_regex = "."
-        return re.compile(f"^{inner_regex}*$")
+        rex = re.compile(f"^{inner_regex}*$")
+        return lambda word: rex.fullmatch(word)
