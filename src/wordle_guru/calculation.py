@@ -80,7 +80,30 @@ class WordleMatcher:
     def _create_callable_for_present_characters(self) -> re.Pattern:
         # overly simple: just make sure the present characters are all present,
         # don't care about position
-        return lambda word: self.present_characters_set.issubset(word)
+        def present_characters_are_present(word: str) -> bool:
+            return self.present_characters_set.issubset(word)
+
+        # for each location of a 'present' character, the character must not
+        # show up at that location. Note: only applies for 'present' characters,
+        # not for 'correct'
+        present_not_in_loc = "".join(
+            [
+                (
+                    f"[^{g}]"
+                    if (g in self.present_characters_set and h == LetterState.PRESENT)
+                    else "."
+                )
+                for g, h in zip(self.guess, self.hint, strict=False)
+            ]
+        )
+        present_not_in_loc_rex = re.compile(present_not_in_loc)
+
+        def but_not_in_locations_of_guess(word: str) -> bool:
+            return present_not_in_loc_rex.fullmatch(word)
+
+        return lambda word: present_characters_are_present(
+            word
+        ) and but_not_in_locations_of_guess(word)
 
     def _create_callable_for_absent_characters(self) -> re.Pattern:
         if self.absent_characters_set:

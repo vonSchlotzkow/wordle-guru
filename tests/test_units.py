@@ -1,5 +1,5 @@
 import pytest
-from hypothesis import given, strategies
+from hypothesis import example, given, strategies
 
 from wordle_guru import calculation
 from wordle_guru.calculation import WordleMatcher
@@ -34,6 +34,11 @@ def test_calculation_of_hint(solution: str, guess: str, expected_hint: str) -> N
     assert calculation.calculate_hint(word=guess, solution=guess) == "x" * len(guess)
 
 
+@example(
+    solution="aaaab",
+    guess="aaaba",
+    testword="aaaaa",
+)
 @given(
     solution=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
     guess=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
@@ -84,6 +89,12 @@ def test_regex_from_hint(
         # OR
         # at least one 'absent' IS present
         ...
+
+    # somewhat clever:
+    if present_characters_set:
+        assert not matcher(guess), (
+            "A **guess** with with any 'present' characters should NOT match."
+        )
 
     # we could add advanced tests like:
     #   strings that contain a 'present' letter in the location where it is reported
