@@ -1,7 +1,7 @@
 """Services orchestrate functionalities in presentation-independent form."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from io import StringIO
 from logging import getLogger
 
@@ -76,13 +76,22 @@ def processed_dictionary(
     )
 
 
-def calculate_frequencies(wordlist: Iterable[Word]) -> Counter[str]:
+def calculate_frequencies(wordlist: Sequence[Word]) -> Counter[str]:
+    getword = {
+        str: lambda x: x,
+        Word: lambda x: x.word,
+    }[type(wordlist[0])]
+
     c = Counter()
     for w in wordlist:
-        c.update(w.word)
+        c.update(getword(w))
     return c
 
 
 def letter_occurance_probability(c: Counter[str]) -> dict[str, float]:
     total = c.total()
     return {letter[0]: float(letter[1] / total) for letter in c.most_common()}
+
+
+def letter_space_coverage(letter_probabilitiy: dict[str, float], word: str) -> float:
+    return sum([letter_probabilitiy[c] for c in set(word)], 0.0)

@@ -1,6 +1,7 @@
 """Individual, independent units of calculation."""
 
 import re
+from collections.abc import Callable
 
 from wordle_guru import model
 from wordle_guru.model import LetterState
@@ -67,7 +68,7 @@ class WordleMatcher:
         """Match 'word' against criteria derived from guess and hint."""
         return all(matcher(word) for matcher in self.submatchers)
 
-    def _create_callable_for_correct_characters(self) -> re.Pattern:
+    def _create_callable_for_correct_characters(self) -> Callable:
         inner_regex = "".join(
             [
                 (c if h == "x" else ".")
@@ -77,7 +78,7 @@ class WordleMatcher:
         rex = re.compile(f"^{inner_regex}$")
         return lambda word: rex.fullmatch(word)
 
-    def _create_callable_for_present_characters(self) -> re.Pattern:
+    def _create_callable_for_present_characters(self) -> Callable:
         # overly simple: just make sure the present characters are all present,
         # don't care about position
         def present_characters_are_present(word: str) -> bool:
@@ -99,13 +100,13 @@ class WordleMatcher:
         present_not_in_loc_rex = re.compile(present_not_in_loc)
 
         def but_not_in_locations_of_guess(word: str) -> bool:
-            return present_not_in_loc_rex.fullmatch(word)
+            return bool(present_not_in_loc_rex.fullmatch(word))
 
-        return lambda word: present_characters_are_present(
-            word
-        ) and but_not_in_locations_of_guess(word)
+        return lambda word: bool(
+            present_characters_are_present(word) and but_not_in_locations_of_guess(word)
+        )
 
-    def _create_callable_for_absent_characters(self) -> re.Pattern:
+    def _create_callable_for_absent_characters(self) -> Callable:
         if self.absent_characters_set:
             absent_characters = "".join(self.absent_characters_set)
             inner_regex = f"[^{absent_characters}]"
