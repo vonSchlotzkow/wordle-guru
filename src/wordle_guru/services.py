@@ -77,10 +77,11 @@ def processed_dictionary(
 
 
 def calculate_frequencies(wordlist: Sequence[Word]) -> Counter[str]:
-    getword = {
-        str: lambda x: x,
-        Word: lambda x: x.word,
-    }[type(wordlist[0])]
+    if wordlist:
+        getword = {
+            str: lambda x: x,
+            Word: lambda x: x.word,
+        }[type(wordlist[0])]
 
     c = Counter()
     for w in wordlist:
