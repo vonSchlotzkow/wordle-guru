@@ -21,6 +21,8 @@ from wordle_guru.calculation import WordleMatcher
         ("ernte", "engel", "xo.o."),
         ("ernte", "feger", ".o.oo"),
         ("ernte", "namen", "o..o."),
+        ("pixel", "regen", "...x."),
+        ("eitel", "regen", ".o.x."),
     ],
 )
 def test_calculation_of_hint(solution: str, guess: str, expected_hint: str) -> None:
@@ -38,6 +40,13 @@ def test_calculation_of_hint(solution: str, guess: str, expected_hint: str) -> N
     solution="aaaab",
     guess="aaaba",
     testword="aaaaa",
+)
+@example(
+    solution="pixel",
+    guess="regen",
+    testword="eitel",
+    # testword should not match as the hint should indicate that *one* e exists at
+    # position 4 but no other e
 )
 @given(
     solution=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
@@ -99,3 +108,26 @@ def test_regex_from_hint(
     # we could add advanced tests like:
     #   strings that contain a 'present' letter in the location where it is reported
     #   as 'present' must not comply with the regex
+
+
+@pytest.mark.xfail(
+    reason="Advanced matchers need to be implemented to fulfill these tests."
+)
+@pytest.mark.parametrize(
+    ("guess", "hint", "secondary", "should_match"),
+    [
+        ("regen", "...x.", "eitel", False),
+        ("regen", ".o.x.", "eitel", True),
+        ("watte", ".xo.x", "tante", False),
+    ],
+)
+def test_hint_based_regex_against_examples(
+    guess: str, hint: str, secondary: str, should_match: bool
+) -> None:
+    """Given a guess and its hint, assert if another word is matched as supposed to.
+
+    The main purpose of this test is to check the matcher generator with examples and
+    counter examples even without spending effort on formulating a rule.
+    """
+    matcher = WordleMatcher(guess=guess, hint=hint)
+    assert bool(matcher(secondary)) == should_match  # , "Message in a bottle"
