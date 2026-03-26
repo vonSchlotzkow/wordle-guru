@@ -12,6 +12,13 @@ from wordle_guru.model import Word
 
 logger = getLogger(__name__)
 
+# more wordlists:
+# https://codeberg.org/davidak/wortliste/src/branch/master/wortliste.txt
+# https://github.com/davidak/wortliste
+# https://gist.github.com/MarvinJWendt/2f4f4154b8ae218600eb091a5706b5f4
+#
+# https://text.wortschatz-leipzig.de/#open
+
 
 dict_base_url = "https://raw.githubusercontent.com/wolfgarbe/SymSpell/refs/heads/master/SymSpell.FrequencyDictionary/"
 DICTIONARY = {
