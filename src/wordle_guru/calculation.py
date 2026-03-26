@@ -1,6 +1,7 @@
 """Individual, independent units of calculation."""
 
 import re
+from collections import Counter
 from collections.abc import Callable
 
 from wordle_guru import model
@@ -37,25 +38,26 @@ class WordleMatcher:
         self.guess = guess
         self.hint = hint
         self.wordlength = len(guess)
-        self.correct_characters_set = {
+        self.correct_characters_counter = Counter(
             c
             for c, h in zip(self.guess, self.hint, strict=False)
             if h == LetterState.CORRECT
-        }
-        self.present_characters_set = {
+        )
+        self.correct_characters_set = set(self.correct_characters_counter.keys())
+        self.present_characters_counter = Counter(
             c
             for c, h in zip(self.guess, self.hint, strict=False)
             if h == LetterState.PRESENT
-        }
-        self.correct_or_present_characters_set = {
-            c
-            for c, h in zip(self.guess, self.hint, strict=False)
-            if h in [LetterState.CORRECT, LetterState.PRESENT]
-        }
+        )
+        self.present_characters_set = set(self.present_characters_counter.keys())
+        self.correct_or_present_characters_counter = (
+            self.correct_characters_counter + self.present_characters_counter
+        )
+        self.correct_or_present_characters_set = set(
+            self.correct_or_present_characters_counter.keys()
+        )
         self.absent_characters_set = {
-            c
-            for c, h in zip(self.guess, self.hint, strict=False)
-            if (h == "." and c not in self.correct_or_present_characters_set)
+            c for c, h in zip(self.guess, self.hint, strict=False) if h == "."
         }
 
         self.submatchers = [
@@ -107,10 +109,17 @@ class WordleMatcher:
         )
 
     def _create_callable_for_absent_characters(self) -> Callable:
-        if self.absent_characters_set:
-            absent_characters = "".join(self.absent_characters_set)
-            inner_regex = f"[^{absent_characters}]"
-        else:
-            inner_regex = "."
-        rex = re.compile(f"^{inner_regex}*$")
-        return lambda word: rex.fullmatch(word)
+        """Interestingly 'absent' characters may be contained...
+
+        Characters that are marked as 'absent' and ('correct' or 'present') may only
+        be contained as many times as they are marked as ('correct' or 'present').
+        """
+
+        def matcher(word: str) -> bool:
+            guess_counter = Counter(word)
+            return all(
+                guess_counter[a] <= self.correct_or_present_characters_counter[a]
+                for a in self.absent_characters_set
+            )
+
+        return matcher

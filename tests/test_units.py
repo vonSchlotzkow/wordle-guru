@@ -109,10 +109,16 @@ def test_regex_from_hint(
     #   strings that contain a 'present' letter in the location where it is reported
     #   as 'present' must not comply with the regex
 
+    # could it be that this is the one test that covers everything? To find out
+    # we need advanced matchers that can copy with multiple occurrence of
+    # characters.
+    if guess != solution:
+        assert not matcher(guess), (
+            "Matcher should never match the guess unless the guess IS the solution."
+            f" {(solution, guess, hint)=}"
+        )
 
-@pytest.mark.xfail(
-    reason="Advanced matchers need to be implemented to fulfill these tests."
-)
+
 @pytest.mark.parametrize(
     ("guess", "hint", "secondary", "should_match"),
     [
@@ -130,4 +136,35 @@ def test_hint_based_regex_against_examples(
     counter examples even without spending effort on formulating a rule.
     """
     matcher = WordleMatcher(guess=guess, hint=hint)
-    assert bool(matcher(secondary)) == should_match  # , "Message in a bottle"
+    assert bool(matcher(secondary)) == should_match
+
+
+@example(
+    solution="aaaab",
+    guess="aaaba",
+)
+@example(
+    solution="pixel",
+    guess="regen",
+)
+@given(
+    solution=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
+    guess=strategies.text(alphabet="abcdefghijklmnop", min_size=5, max_size=5),
+)
+def test_matcher_against_guess(
+    solution: str,
+    guess: str,
+) -> None:
+    """Test generation of regex that matches words allowed by the hint."""
+    hint = calculation.calculate_hint(word=guess, solution=solution)
+    matcher = WordleMatcher(guess=guess, hint=hint)
+
+    if guess == solution:
+        assert matcher(solution), (
+            f"Matcher should always match the solution ({solution=})"
+        )
+    else:
+        assert not matcher(guess), (
+            "Matcher should never match the guess unless the guess IS the solution."
+            f" {(solution, guess, hint)=}"
+        )
