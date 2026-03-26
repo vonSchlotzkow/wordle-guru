@@ -497,6 +497,7 @@ dependencies = [
 [package.optional-dependencies]
 cli = [
     { name = "cyclopts" },
+    { name = "rich" },
 ]
 
 [package.dev-dependencies]
@@ -514,6 +515,7 @@ requires-dist = [
     { name = "cyclopts", marker = "extra == 'cli'", specifier = ">=4.4.1" },
     { name = "diskcache", specifier = ">=5.6.3" },
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=14.2.0" },
 ]
 provides-extras = ["cli"]
 

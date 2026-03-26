@@ -28,6 +28,7 @@ wordle-guru = "wordle_guru.cli:cli"
 [project.optional-dependencies]
 cli = [
     "cyclopts>=4.4.1",
+    "rich>=14.2.0",
 ]
 
 [build-system]

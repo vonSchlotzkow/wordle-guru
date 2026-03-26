@@ -4,7 +4,9 @@ import logging
 import sys
 from typing import Annotated
 
+from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from . import config, services
 from .calculation import WordleMatcher
@@ -43,8 +45,11 @@ def word_list(
 
 @app.command()
 def suggest(
-    guess_hint: list[
-        Annotated[WordleMatcher, cyclopts.Parameter(n_tokens=2, accepts_keys=False)]
+    guess_hint: Annotated[
+        list[
+            Annotated[WordleMatcher, cyclopts.Parameter(n_tokens=2, accepts_keys=False)]
+        ],
+        cyclopts.Parameter(alias="gh"),
     ]
     | None = None,
     lang: str = config.lang,
@@ -59,6 +64,19 @@ def suggest(
     if guess_hint:
         wordlength = len(guess_hint[0].guess)
     app.console.log(config, [(matcher.guess, matcher.hint) for matcher in guess_hint])
+    s = {
+        "x": "bold green reverse",
+        "o": "yellow reverse",
+        ".": "gray bold",
+    }
+    for gh in guess_hint:
+        app.console.print(
+            Panel(
+                Text.assemble(
+                    *[(g, s[h]) for g, h in zip(gh.guess, gh.hint, strict=False)]
+                )
+            )
+        )
 
     processed_dict = services.processed_dictionary(
         lang=lang, allowed_length=wordlength, asciionly=asciionly
