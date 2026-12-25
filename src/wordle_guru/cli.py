@@ -4,10 +4,6 @@ import logging
 import sys
 from typing import Annotated
 
-from rich.panel import Panel
-from rich.table import Table
-from rich.text import Text
-
 from . import config, services
 from .calculation import WordleMatcher
 
@@ -15,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 try:
     import cyclopts
+
+    from . import rich_render
 except ImportError:
     logger.exception(
         "To use the commandline application of %s, "
@@ -36,7 +34,7 @@ def word_list(
     wordlength: int = config.wordlength,
     *,
     asciionly: bool = config.asciionly,
-) -> list[tuple[str, int]]:
+) -> list[services.Word]:
     """List words and their frequency in the corpus."""
     return services.processed_dictionary(
         lang=lang, allowed_length=wordlength, asciionly=asciionly
@@ -64,51 +62,21 @@ def suggest(
     if guess_hint:
         wordlength = len(guess_hint[0].guess)
     app.console.log(config, [(matcher.guess, matcher.hint) for matcher in guess_hint])
-    s = {
-        "x": "bold green reverse",
-        "o": "yellow reverse",
-        ".": "gray bold",
-    }
     for gh in guess_hint:
-        app.console.print(
-            Panel(
-                Text.assemble(
-                    *[(g, s[h]) for g, h in zip(gh.guess, gh.hint, strict=False)]
-                )
-            )
-        )
+        app.console.print(rich_render.render_guess_hint(gh.guess, gh.hint))
 
     processed_dict = services.processed_dictionary(
         lang=lang, allowed_length=wordlength, asciionly=asciionly
     )
 
-    wordlist = [
-        w for w in processed_dict if all(matcher(w.word) for matcher in guess_hint)
-    ]
-
-    app.console.log(f"{len(wordlist)=}")
-
-    counter = services.calculate_frequencies(wordlist=wordlist)
-    letter_probability = services.letter_occurance_probability(counter)
-
-    weighted_wordlist = sorted(
-        [
-            (services.letter_space_coverage(letter_probability, word.word), word.word)
-            for word in wordlist
-        ],
-        reverse=True,
+    matching_count, suggestions = services.rank_suggestions(
+        processed_dict,
+        guess_hint,
+        limit=top_x,
     )
+    app.console.log(f"{matching_count=}")
 
-    table = Table(title="")
-
-    table.add_column("#", justify="right", no_wrap=True)
-    table.add_column("Coverage", justify="left", no_wrap=True)
-    table.add_column("Suggestion", style="magenta")
-
-    for i, (cov, word) in enumerate(weighted_wordlist[:top_x]):
-        table.add_row(str(i), f"{cov:0.3}", word)
-
-    app.console.print(table)
+    app.console.print(rich_render.build_suggestions_table(suggestions))
 
 
 @app.command()

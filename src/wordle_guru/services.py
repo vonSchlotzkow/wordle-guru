@@ -2,12 +2,14 @@
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from io import StringIO
 from logging import getLogger
 
 from diskcache import Cache
 from httpx import Client
 
+from wordle_guru.calculation import WordleMatcher
 from wordle_guru.model import Word
 
 logger = getLogger(__name__)
@@ -83,17 +85,21 @@ def processed_dictionary(
     )
 
 
-def calculate_frequencies(wordlist: Sequence[Word]) -> Counter[str]:
-    if wordlist:
-        getword = {
-            str: lambda x: x,
-            Word: lambda x: x.word,
-        }[type(wordlist[0])]
+@dataclass(frozen=True, slots=True)
+class Suggestion:
+    """Ranked word suggestion with its letter-space coverage."""
 
-    c = Counter()
-    for w in wordlist:
-        c.update(getword(w))
-    return c
+    rank: int
+    coverage: float
+    word: str
+
+
+def calculate_frequencies(wordlist: Sequence[Word] | Sequence[str]) -> Counter[str]:
+    """Count letter occurrences across all words in ``wordlist``."""
+    counter: Counter[str] = Counter()
+    for entry in wordlist:
+        counter.update(entry if isinstance(entry, str) else entry.word)
+    return counter
 
 
 def letter_occurance_probability(c: Counter[str]) -> dict[str, float]:
@@ -103,3 +109,34 @@ def letter_occurance_probability(c: Counter[str]) -> dict[str, float]:
 
 def letter_space_coverage(letter_probabilitiy: dict[str, float], word: str) -> float:
     return sum([letter_probabilitiy[c] for c in set(word)], 0.0)
+
+
+def rank_suggestions(
+    wordlist: Sequence[Word],
+    matchers: Sequence[WordleMatcher] = (),
+    *,
+    limit: int | None = None,
+) -> tuple[int, list[Suggestion]]:
+    """Filter ``wordlist`` by ``matchers`` and rank by letter-space coverage.
+
+    Returns ``(total_matching_count, ranked_suggestions)``.
+    """
+    matching = [w for w in wordlist if all(matcher(w.word) for matcher in matchers)]
+    if not matching:
+        return 0, []
+
+    counter = calculate_frequencies(wordlist=matching)
+    letter_probability = letter_occurance_probability(counter)
+    weighted = sorted(
+        (
+            (letter_space_coverage(letter_probability, word.word), word.word)
+            for word in matching
+        ),
+        key=lambda item: (-item[0], item[1]),
+    )
+    sliced = weighted if limit is None else weighted[: max(0, limit)]
+    suggestions = [
+        Suggestion(rank=rank, coverage=cov, word=word)
+        for rank, (cov, word) in enumerate(sliced, start=1)
+    ]
+    return len(matching), suggestions
