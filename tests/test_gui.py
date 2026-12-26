@@ -1,4 +1,6 @@
+import asyncio
 from collections.abc import Callable
+from typing import Any
 
 import flet as ft
 import pytest
@@ -101,6 +103,81 @@ def test_gui_app_handles_dictionary_load_error() -> None:
     app.start_dictionary_load()
 
     assert "Dictionary error: network down" in (
+        app.suggestions_area.status_text.value or ""
+    )
+    assert app.suggestions_area.loading_ring.visible is False
+
+
+def test_gui_web_runtime_uses_run_task_and_guards_stale_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled: list[Callable[[], Any]] = []
+    threads_started: list[Any] = []
+
+    class FakeWebPage:
+        web = True
+
+        def run_task(self, handler: Callable[[], Any]) -> None:
+            scheduled.append(handler)
+
+        def run_thread(self, handler: Callable[[], Any]) -> None:
+            threads_started.append(handler)
+
+    async def fake_async_loader(
+        _lang: str, wordlength: int, *, asciionly: bool
+    ) -> list[Word]:
+        _ = asciionly
+        return [w for w in MOCK_WORDS if len(w.word) == wordlength]
+
+    app = gui_main.WordleGuruApp()
+    app.configure(async_dict_loader=fake_async_loader)
+    monkeypatch.setattr(app, "_mounted_page", FakeWebPage)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app.start_dictionary_load()
+    app.start_dictionary_load()
+
+    expected_tasks = 2
+    assert len(scheduled) == expected_tasks
+    assert threads_started == []
+
+    # Simulate stale first request finishing after newer request
+    app._on_dictionary_loaded(1, [Word("wrong", 1)])  # noqa: SLF001
+    assert app.session.wordlist == []
+
+    asyncio.run(scheduled[-1]())
+    assert app.session.remaining_count == len(MOCK_WORDS)
+    assert len(app.suggestions_area.table.rows) == len(MOCK_WORDS)
+
+
+def test_gui_web_runtime_handles_async_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled: list[Callable[[], Any]] = []
+
+    class FakeWebPage:
+        web = True
+
+        def run_task(self, handler: Callable[[], Any]) -> None:
+            scheduled.append(handler)
+
+    async def failing_async_loader(
+        _lang: str, _wordlength: int, *, asciionly: bool
+    ) -> list[Word]:
+        _ = asciionly
+        msg = "cors blocked"
+        raise RuntimeError(msg)
+
+    app = gui_main.WordleGuruApp()
+    app.configure(async_dict_loader=failing_async_loader)
+    monkeypatch.setattr(app, "_mounted_page", FakeWebPage)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app.start_dictionary_load()
+    assert len(scheduled) == 1
+    asyncio.run(scheduled[0]())
+
+    assert "Dictionary error: cors blocked" in (
         app.suggestions_area.status_text.value or ""
     )
     assert app.suggestions_area.loading_ring.visible is False

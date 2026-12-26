@@ -34,6 +34,32 @@ class DictLoader(Protocol):
         ...
 
 
+class AsyncDictLoader(Protocol):
+    """Async callable loading a processed dictionary for the given settings."""
+
+    async def __call__(
+        self, lang: str, wordlength: int, /, *, asciionly: bool
+    ) -> list[Word]:
+        """Return processed words matching the requested parameters."""
+        ...
+
+
+def _is_web_runtime(page: ft.Page | None) -> bool:
+    return sys.platform == "emscripten" or (
+        page is not None and bool(getattr(page, "web", False))
+    )
+
+
+async def _default_async_dict_loader(
+    lang: str, wordlength: int, *, asciionly: bool
+) -> list[Word]:
+    return await services.processed_dictionary_async(
+        lang=lang,
+        allowed_length=wordlength,
+        asciionly=asciionly,
+    )
+
+
 _TILE_BGCOLOR: dict[LetterState, str] = {
     LetterState.ABSENT: ft.Colors.GREY_600,
     LetterState.PRESENT: ft.Colors.AMBER_700,
@@ -235,6 +261,7 @@ class WordleGuruApp(ft.Container):
         """Initialize session state, child areas, and event wiring."""
         self.session = AssistSession(limit=DEFAULT_SUGGESTION_LIMIT)
         self._dict_loader: DictLoader = _default_dict_loader
+        self._async_dict_loader: AsyncDictLoader = _default_async_dict_loader
         self._load_request_id = 0
         self._loading = False
         self._error_message = ""
@@ -277,12 +304,15 @@ class WordleGuruApp(ft.Container):
         *,
         session: AssistSession | None = None,
         dict_loader: DictLoader | None = None,
+        async_dict_loader: AsyncDictLoader | None = None,
     ) -> None:
         """Inject a custom session or dictionary loader (useful for tests)."""
         if session is not None:
             self.session = session
         if dict_loader is not None:
             self._dict_loader = dict_loader
+        if async_dict_loader is not None:
+            self._async_dict_loader = async_dict_loader
         self.settings_area.lang_dropdown.value = self.session.lang
         self.settings_area.ascii_checkbox.value = self.session.asciionly
         self.settings_area.length_slider.value = self.session.wordlength
@@ -337,8 +367,20 @@ class WordleGuruApp(ft.Container):
                 return
             self._on_dictionary_loaded(request_id, words)
 
+        async def async_worker() -> None:
+            try:
+                words = await self._async_dict_loader(
+                    lang, wordlength, asciionly=asciionly
+                )
+            except Exception as exc:  # noqa: BLE001 - surface load errors in UI
+                self._on_dictionary_error(request_id, str(exc))
+                return
+            self._on_dictionary_loaded(request_id, words)
+
         page = self._mounted_page()
-        if page is not None:
+        if page is not None and _is_web_runtime(page):
+            page.run_task(async_worker)
+        elif page is not None:
             page.run_thread(worker)
         else:
             worker()

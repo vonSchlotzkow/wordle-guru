@@ -1,0 +1,23 @@
+---
+features:
+  - |
+    Added static web (Pyodide/WASM) support for the Flet GUI with
+    asynchronous dictionary loading (``page.run_task`` on web,
+    ``page.run_thread`` on desktop) and an in-memory cache fallback on
+    ``emscripten``.
+  - |
+    Added a GitHub Actions workflow (``.github/workflows/pages.yml``) to build
+    and publish the static Flet web app to the ``gh-pages`` branch: release
+    tags (``v*``) deploy to ``/`` and ``main`` deploys pre-releases to
+    ``/next/``.
+upgrade:
+  - |
+    Moved native dictionary and calculation caches from relative
+    ``.local-cache/`` to the OS user cache directory via ``platformdirs``
+    (``user_cache_dir("wordle-guru")``). ``diskcache`` and ``platformdirs``
+    are now scoped to ``sys_platform != "emscripten"``.
+fixes:
+  - |
+    Removed import-time cache directory creation from
+    ``wordle_guru.services`` so importing the library no longer creates
+    ``.local-cache/`` in the working directory.

@@ -1,13 +1,16 @@
 """Services orchestrate functionalities in presentation-independent form."""
 
+import importlib
+import sys
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from io import StringIO
 from logging import getLogger
+from pathlib import Path
+from typing import Any
 
-from diskcache import Cache
-from httpx import Client
+from httpx import AsyncClient, Client
 
 from wordle_guru.calculation import WordleMatcher
 from wordle_guru.model import Word
@@ -34,14 +37,98 @@ DICTIONARY = {
     "zh": f"{dict_base_url}zh-50k.txt",
 }
 
+_APP_NAME = "wordle-guru"
+_MISSING = object()
+_native_caches: dict[str, Any] = {}
+_mem_http_cache: dict[str, str] = {}
+_mem_calc_cache: dict[tuple[str, int, bool], list[Word]] = {}
 
-http_cache = Cache(".local-cache/http")
-calc_cache = Cache(".local-cache/calc")
+
+def _is_emscripten() -> bool:
+    return sys.platform == "emscripten"
 
 
-@http_cache.memoize()
+def get_cache_dir(namespace: str) -> Path:
+    """Return the OS-appropriate user cache directory for ``namespace``."""
+    from platformdirs import user_cache_dir  # noqa: PLC0415 - lazy non-WASM import
+
+    return Path(user_cache_dir(_APP_NAME)) / namespace
+
+
+def _get_native_cache(namespace: str) -> Any:  # noqa: ANN401 - diskcache.Cache is lazy
+    cache = _native_caches.get(namespace)
+    if cache is None:
+        from diskcache import Cache  # noqa: PLC0415 - lazy non-WASM import
+
+        cache_dir = get_cache_dir(namespace)
+        cache = Cache(str(cache_dir))
+        _native_caches[namespace] = cache
+    return cache
+
+
+def _cache_get(namespace: str, key: Any) -> tuple[bool, Any]:  # noqa: ANN401
+    if _is_emscripten():
+        store: dict[Any, Any] = (
+            _mem_http_cache if namespace == "http" else _mem_calc_cache
+        )
+        if key in store:
+            return True, store[key]
+        return False, None
+
+    value = _get_native_cache(namespace).get(key, default=_MISSING)
+    if value is _MISSING:
+        return False, None
+    return True, value
+
+
+def _cache_set(namespace: str, key: Any, value: Any) -> None:  # noqa: ANN401
+    if _is_emscripten():
+        store: dict[Any, Any] = (
+            _mem_http_cache if namespace == "http" else _mem_calc_cache
+        )
+        store[key] = value
+        return
+
+    _get_native_cache(namespace).set(key, value)
+
+
+async def _fetch_text_async(url: str) -> str:
+    if _is_emscripten():
+        try:
+            pyodide_http = importlib.import_module("pyodide.http")
+        except ImportError:
+            pass
+        else:
+            response = await pyodide_http.pyfetch(url)
+            if not response.ok:
+                msg = f"Failed to fetch dictionary ({response.status}): {url}"
+                raise RuntimeError(msg)
+            return await response.string()
+
+    async with AsyncClient(follow_redirects=True) as client:
+        response = await client.get(url)
+        response.raise_for_status()
+        return response.text
+
+
 def get_raw_dictionary(lang: str) -> str:
-    return Client().get(DICTIONARY[lang]).raise_for_status().text
+    """Fetch and cache the raw SymSpell dictionary text for ``lang``."""
+    hit, cached = _cache_get("http", lang)
+    if hit:
+        return cached
+    text = Client(follow_redirects=True).get(DICTIONARY[lang]).raise_for_status().text
+    _cache_set("http", lang, text)
+    return text
+
+
+async def get_raw_dictionary_async(lang: str) -> str:
+    """Asynchronously fetch and cache the raw dictionary text for ``lang``."""
+    hit, cached = _cache_get("http", lang)
+    if hit:
+        return cached
+    text = await _fetch_text_async(DICTIONARY[lang])
+    _cache_set("http", lang, text)
+    return text
 
 
 def parse_dictionary(rawdict: str) -> Iterable[Word]:
@@ -72,17 +159,43 @@ def process_raw_dictionary(
     return filtered_wordlist
 
 
-@calc_cache.memoize(typed=True)
 def processed_dictionary(
     lang: str, allowed_length: int, *, asciionly: bool
 ) -> list[Word]:
-    return list(
+    """Return cached processed words matching the given filter criteria."""
+    key = (lang, allowed_length, asciionly)
+    hit, cached = _cache_get("calc", key)
+    if hit:
+        return cached
+    words = list(
         process_raw_dictionary(
             get_raw_dictionary(lang=lang),
             allowed_length=allowed_length,
             asciionly=asciionly,
         )
     )
+    _cache_set("calc", key, words)
+    return words
+
+
+async def processed_dictionary_async(
+    lang: str, allowed_length: int, *, asciionly: bool
+) -> list[Word]:
+    """Asynchronously return cached processed words matching filter criteria."""
+    key = (lang, allowed_length, asciionly)
+    hit, cached = _cache_get("calc", key)
+    if hit:
+        return cached
+    raw = await get_raw_dictionary_async(lang=lang)
+    words = list(
+        process_raw_dictionary(
+            raw,
+            allowed_length=allowed_length,
+            asciionly=asciionly,
+        )
+    )
+    _cache_set("calc", key, words)
+    return words
 
 
 @dataclass(frozen=True, slots=True)
