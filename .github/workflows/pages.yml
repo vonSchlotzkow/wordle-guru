@@ -1,0 +1,96 @@
+name: Deploy Flet Web App to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON: "3.13"
+  FLET_CLI_NO_RICH_OUTPUT: "1"
+
+jobs:
+  deploy:
+    name: Build and deploy static Flet web app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine deployment channel
+        id: channel
+        shell: bash
+        run: |
+          repo_name="${{ github.event.repository.name }}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "name=release" >> "${GITHUB_OUTPUT}"
+            echo "base_url=${repo_name}" >> "${GITHUB_OUTPUT}"
+            echo "dest=root" >> "${GITHUB_OUTPUT}"
+          else
+            echo "name=prerelease" >> "${GITHUB_OUTPUT}"
+            echo "base_url=${repo_name}/next" >> "${GITHUB_OUTPUT}"
+            echo "dest=next" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Build static web app
+        shell: bash
+        run: >-
+          uv run --extra gui --group build
+          flet build web --yes --verbose
+          --base-url "${{ steps.channel.outputs.base_url }}"
+          --route-url-strategy hash
+
+      - name: Publish to gh-pages branch
+        shell: bash
+        env:
+          DEST: ${{ steps.channel.outputs.dest }}
+          CHANNEL: ${{ steps.channel.outputs.name }}
+        run: |
+          set -euo pipefail
+          pages_dir="$(mktemp -d)"
+          trap 'git worktree remove --force "$pages_dir" >/dev/null 2>&1 || rm -rf "$pages_dir"' EXIT
+
+          git fetch origin gh-pages || true
+          if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+            git worktree add -B gh-pages "$pages_dir" origin/gh-pages
+          else
+            git worktree add --detach "$pages_dir"
+            git -C "$pages_dir" checkout --orphan gh-pages
+            git -C "$pages_dir" rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          if [[ "$DEST" == "next" ]]; then
+            rm -rf "$pages_dir/next"
+            mkdir -p "$pages_dir/next"
+            cp -a build/web/. "$pages_dir/next/"
+          else
+            find "$pages_dir" -mindepth 1 -maxdepth 1 \
+              ! -name '.git' ! -name 'next' ! -name '.nojekyll' \
+              -exec rm -rf {} +
+            cp -a build/web/. "$pages_dir/"
+          fi
+
+          touch "$pages_dir/.nojekyll"
+
+          git -C "$pages_dir" config user.name "github-actions[bot]"
+          git -C "$pages_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$pages_dir" add -A
+          if git -C "$pages_dir" diff --cached --quiet; then
+            echo "No changes to publish for channel=$CHANNEL."
+            exit 0
+          fi
+          git -C "$pages_dir" commit -m "Deploy ${CHANNEL} web app (${GITHUB_REF_NAME})"
+          git -C "$pages_dir" push origin gh-pages

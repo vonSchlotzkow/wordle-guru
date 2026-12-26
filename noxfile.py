@@ -30,3 +30,20 @@ def build(s: Session) -> None:
     """Build as python package."""
     s.install("build")
     s.run("python", "-m", "build")
+
+
+@session(
+    uv_groups=["build"],
+    uv_extras=["gui"],
+)
+def build_web(s: Session) -> None:
+    """Build static Flet web app into build/web."""
+    s.run(
+        "flet",
+        "build",
+        "web",
+        "--yes",
+        "--route-url-strategy",
+        "hash",
+        *s.posargs,
+    )

@@ -1,0 +1,27 @@
+---
+features:
+  - |
+    Added an interactive Assist-mode Textual TUI (``wordle-guru-tui``) with
+    settings controls, clickable and keyboard-toggleable hint tiles,
+    suggestion prefill, undo/reset, non-blocking dictionary loading, and
+    shared Rich guess/hint rendering.
+  - |
+    Completed the Assist-mode Flet GUI (``wordle-guru-gui``) with live
+    dictionary loading, clickable hint tiles, validation and error messages,
+    undo/reset controls, and ranked suggestion selection.
+  - |
+    Shared Assist-mode session state and word-ranking logic across CLI, TUI,
+    and GUI, and shared Rich guess/hint and suggestions formatting between CLI
+    and TUI.
+upgrade:
+  - |
+    Frontend dependencies are now optional extras: install
+    ``wordle-guru[cli]``, ``wordle-guru[tui]``, or ``wordle-guru[gui]`` as
+    needed. Base installs now require only ``diskcache>=5.6.4`` and
+    ``httpx>=0.29.0``; extras target ``cyclopts>=5.10.0``, ``rich>=15.0.0``,
+    ``textual>=8.2.8``, and ``flet>=1.2.0``.
+fixes:
+  - |
+    Removed the import-time ``ft.run(main)`` side effect from
+    ``wordle_guru.gui.main`` so importing the GUI module no longer opens a
+    window or starts an event loop.
