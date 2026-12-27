@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Extended the GitHub Pages workflow (``.github/workflows/pages.yml``) to
+    build and publish isolated static web previews for same-repository pull
+    requests at ``/pr/<pr-number>/``, post or update a sticky PR comment and
+    job summary with the live preview URL, and automatically remove each
+    preview when the pull request closes.

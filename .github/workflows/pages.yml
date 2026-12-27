@@ -4,14 +4,20 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: pages-deploy
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event_name == 'pull_request'
+      && format('pages-pr-{0}', github.event.pull_request.number)
+      || format('pages-ref-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_PYTHON: "3.13"
@@ -20,6 +26,11 @@ env:
 jobs:
   deploy:
     name: Build and deploy static Flet web app
+    if: >-
+      github.event_name != 'pull_request' || (
+        github.event.action != 'closed' &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,16 +41,37 @@ jobs:
       - name: Determine deployment channel
         id: channel
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          repo_name="${{ github.event.repository.name }}"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          set -euo pipefail
+          owner_lower="$(printf '%s' "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+              echo "Invalid PR number: ${PR_NUMBER}" >&2
+              exit 1
+            fi
+            echo "name=pr-${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+            echo "base_url=${REPO_NAME}/pr/${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+            echo "dest=pr/${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+            echo "page_url=https://${owner_lower}.github.io/${REPO_NAME}/pr/${PR_NUMBER}/" >> "${GITHUB_OUTPUT}"
+            echo "commit_ref=PR #${PR_NUMBER} (${PR_HEAD_SHA:0:7})" >> "${GITHUB_OUTPUT}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "name=release" >> "${GITHUB_OUTPUT}"
-            echo "base_url=${repo_name}" >> "${GITHUB_OUTPUT}"
+            echo "base_url=${REPO_NAME}" >> "${GITHUB_OUTPUT}"
             echo "dest=root" >> "${GITHUB_OUTPUT}"
+            echo "page_url=https://${owner_lower}.github.io/${REPO_NAME}/" >> "${GITHUB_OUTPUT}"
+            echo "commit_ref=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
           else
             echo "name=prerelease" >> "${GITHUB_OUTPUT}"
-            echo "base_url=${repo_name}/next" >> "${GITHUB_OUTPUT}"
+            echo "base_url=${REPO_NAME}/next" >> "${GITHUB_OUTPUT}"
             echo "dest=next" >> "${GITHUB_OUTPUT}"
+            echo "page_url=https://${owner_lower}.github.io/${REPO_NAME}/next/" >> "${GITHUB_OUTPUT}"
+            echo "commit_ref=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Setup uv
@@ -58,39 +90,273 @@ jobs:
         env:
           DEST: ${{ steps.channel.outputs.dest }}
           CHANNEL: ${{ steps.channel.outputs.name }}
+          COMMIT_REF: ${{ steps.channel.outputs.commit_ref }}
         run: |
           set -euo pipefail
           pages_dir="$(mktemp -d)"
-          trap 'git worktree remove --force "$pages_dir" >/dev/null 2>&1 || rm -rf "$pages_dir"' EXIT
+          cleanup_worktree() {
+            git worktree remove --force "$pages_dir" >/dev/null 2>&1 || true
+            git worktree prune >/dev/null 2>&1 || true
+            rm -rf "$pages_dir"
+          }
+          trap cleanup_worktree EXIT
 
-          git fetch origin gh-pages || true
-          if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+          max_attempts=5
+          for attempt in $(seq 1 "$max_attempts"); do
+            git worktree remove --force "$pages_dir" >/dev/null 2>&1 || true
+            git worktree prune >/dev/null 2>&1 || true
+            rm -rf "$pages_dir"
+            mkdir -p "$pages_dir"
+
+            git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages >/dev/null 2>&1 || true
+            if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+              git worktree add -B gh-pages "$pages_dir" origin/gh-pages
+            else
+              git worktree add --detach "$pages_dir"
+              git -C "$pages_dir" checkout --orphan gh-pages
+              git -C "$pages_dir" rm -rf . >/dev/null 2>&1 || true
+            fi
+
+            if [[ "$DEST" == "root" ]]; then
+              find "$pages_dir" -mindepth 1 -maxdepth 1 \
+                ! -name '.git' ! -name 'next' ! -name 'pr' ! -name '.nojekyll' \
+                -exec rm -rf {} +
+              cp -a build/web/. "$pages_dir/"
+            elif [[ "$DEST" == "next" || "$DEST" =~ ^pr/[0-9]+$ ]]; then
+              rm -rf "${pages_dir:?}/${DEST}"
+              mkdir -p "${pages_dir}/${DEST}"
+              cp -a build/web/. "${pages_dir}/${DEST}/"
+            else
+              echo "Unexpected destination: ${DEST}" >&2
+              exit 1
+            fi
+
+            touch "$pages_dir/.nojekyll"
+
+            git -C "$pages_dir" config user.name "github-actions[bot]"
+            git -C "$pages_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$pages_dir" add -A
+            if git -C "$pages_dir" diff --cached --quiet; then
+              echo "No changes to publish for channel=$CHANNEL."
+              exit 0
+            fi
+
+            git -C "$pages_dir" commit -m "Deploy ${CHANNEL} web app (${COMMIT_REF})"
+            if git -C "$pages_dir" push origin gh-pages; then
+              exit 0
+            fi
+
+            if [[ "$attempt" -eq "$max_attempts" ]]; then
+              echo "Failed to push gh-pages after ${max_attempts} attempts." >&2
+              exit 1
+            fi
+            echo "Push to gh-pages conflicted (attempt ${attempt}/${max_attempts}); retrying..."
+            sleep $((attempt * 2))
+          done
+
+      - name: Write job summary
+        shell: bash
+        env:
+          CHANNEL: ${{ steps.channel.outputs.name }}
+          PAGE_URL: ${{ steps.channel.outputs.page_url }}
+          COMMIT_REF: ${{ steps.channel.outputs.commit_ref }}
+        run: |
+          {
+            echo "### GitHub Pages Deployment"
+            echo ""
+            echo "- **Channel:** \`${CHANNEL}\`"
+            echo "- **Source:** \`${COMMIT_REF}\`"
+            echo "- **Preview URL:** ${PAGE_URL}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Comment preview URL on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          PAGE_URL: ${{ steps.channel.outputs.page_url }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const marker = '<!-- wordle-guru-pages-preview -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const pageUrl = process.env.PAGE_URL;
+            const sha = process.env.PR_HEAD_SHA || context.sha;
+            const shortSha = sha.slice(0, 7);
+
+            const body = [
+              marker,
+              '### Static Web Preview Ready',
+              '',
+              `Live preview: ${pageUrl}`,
+              '',
+              `Built from commit \`${shortSha}\`. GitHub Pages may take ~1 minute to finish propagating after the workflow completes.`,
+            ].join('\n');
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 }
+            );
+            const existing = comments.find(
+              (comment) => typeof comment.body === 'string' && comment.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+  cleanup-pr-preview:
+    name: Clean up closed PR web preview
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Remove PR preview from gh-pages
+        id: cleanup
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number: ${PR_NUMBER}" >&2
+            exit 1
+          fi
+
+          owner_lower="$(printf '%s' "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "page_url=https://${owner_lower}.github.io/${REPO_NAME}/pr/${PR_NUMBER}/" >> "${GITHUB_OUTPUT}"
+
+          pages_dir="$(mktemp -d)"
+          cleanup_worktree() {
+            git worktree remove --force "$pages_dir" >/dev/null 2>&1 || true
+            git worktree prune >/dev/null 2>&1 || true
+            rm -rf "$pages_dir"
+          }
+          trap cleanup_worktree EXIT
+
+          max_attempts=5
+          for attempt in $(seq 1 "$max_attempts"); do
+            git worktree remove --force "$pages_dir" >/dev/null 2>&1 || true
+            git worktree prune >/dev/null 2>&1 || true
+            rm -rf "$pages_dir"
+            mkdir -p "$pages_dir"
+
+            if ! git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages >/dev/null 2>&1 || ! git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+              echo "gh-pages branch does not exist; nothing to clean up."
+              echo "removed=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+
             git worktree add -B gh-pages "$pages_dir" origin/gh-pages
-          else
-            git worktree add --detach "$pages_dir"
-            git -C "$pages_dir" checkout --orphan gh-pages
-            git -C "$pages_dir" rm -rf . >/dev/null 2>&1 || true
-          fi
 
-          if [[ "$DEST" == "next" ]]; then
-            rm -rf "$pages_dir/next"
-            mkdir -p "$pages_dir/next"
-            cp -a build/web/. "$pages_dir/next/"
-          else
-            find "$pages_dir" -mindepth 1 -maxdepth 1 \
-              ! -name '.git' ! -name 'next' ! -name '.nojekyll' \
-              -exec rm -rf {} +
-            cp -a build/web/. "$pages_dir/"
-          fi
+            target_dir="${pages_dir}/pr/${PR_NUMBER}"
+            if [[ ! -e "$target_dir" ]]; then
+              echo "Preview directory pr/${PR_NUMBER} does not exist; nothing to clean up."
+              echo "removed=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
 
-          touch "$pages_dir/.nojekyll"
+            rm -rf "$target_dir"
+            if [[ -d "${pages_dir}/pr" ]]; then
+              rmdir "${pages_dir}/pr" 2>/dev/null || true
+            fi
 
-          git -C "$pages_dir" config user.name "github-actions[bot]"
-          git -C "$pages_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$pages_dir" add -A
-          if git -C "$pages_dir" diff --cached --quiet; then
-            echo "No changes to publish for channel=$CHANNEL."
-            exit 0
-          fi
-          git -C "$pages_dir" commit -m "Deploy ${CHANNEL} web app (${GITHUB_REF_NAME})"
-          git -C "$pages_dir" push origin gh-pages
+            git -C "$pages_dir" config user.name "github-actions[bot]"
+            git -C "$pages_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$pages_dir" add -A
+            if git -C "$pages_dir" diff --cached --quiet; then
+              echo "No git changes to commit for pr/${PR_NUMBER} cleanup."
+              echo "removed=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+
+            git -C "$pages_dir" commit -m "Remove PR #${PR_NUMBER} web preview"
+            if git -C "$pages_dir" push origin gh-pages; then
+              echo "removed=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+
+            if [[ "$attempt" -eq "$max_attempts" ]]; then
+              echo "Failed to push gh-pages cleanup after ${max_attempts} attempts." >&2
+              exit 1
+            fi
+            echo "Push to gh-pages conflicted during cleanup (attempt ${attempt}/${max_attempts}); retrying..."
+            sleep $((attempt * 2))
+          done
+
+      - name: Write cleanup summary
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PAGE_URL: ${{ steps.cleanup.outputs.page_url }}
+          REMOVED: ${{ steps.cleanup.outputs.removed }}
+        run: |
+          {
+            echo "### GitHub Pages PR Preview Cleanup"
+            echo ""
+            if [[ "${REMOVED}" == "true" ]]; then
+              echo "- Removed preview for PR #${PR_NUMBER} (\`${PAGE_URL}\`)."
+            else
+              echo "- No deployed preview found for PR #${PR_NUMBER}; nothing removed."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Update PR preview comment
+        uses: actions/github-script@v7
+        env:
+          PAGE_URL: ${{ steps.cleanup.outputs.page_url }}
+        with:
+          script: |
+            const marker = '<!-- wordle-guru-pages-preview -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const pageUrl = process.env.PAGE_URL;
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 }
+            );
+            const existing = comments.find(
+              (comment) => typeof comment.body === 'string' && comment.body.includes(marker)
+            );
+            if (!existing) {
+              core.info('No preview comment found to update.');
+              return;
+            }
+
+            const body = [
+              marker,
+              '### Static Web Preview Removed',
+              '',
+              `The preview previously deployed at ${pageUrl} has been cleaned up because this pull request was closed.`,
+              '',
+              'Reopening this pull request will publish a fresh preview.',
+            ].join('\n');
+
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: existing.id,
+              body,
+            });

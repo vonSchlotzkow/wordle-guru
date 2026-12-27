@@ -93,7 +93,10 @@ The static bundle is written to `build/web/` and fetches SymSpell dictionaries a
 To deploy automatically with [.github/workflows/pages.yml](.github/workflows/pages.yml):
 1. In your GitHub repository, open **Settings -> Pages**.
 2. Under **Build and deployment**, set **Source** to **Deploy from a branch**, select **`gh-pages`** and **`/ (root)`**, and save.
-3. Deployments keep both channels live simultaneously on `gh-pages`:
+3. Ensure repository Actions settings allow workflows to request `contents: write` and `pull-requests: write` permissions.
+4. Deployments keep release, pre-release, and pull request preview channels live simultaneously on `gh-pages`:
    - **Release (`v*` tag pushes)**: published at `/` (`https://<user>.github.io/<repo>/`).
    - **Pre-release (`main` pushes or manual `workflow_dispatch` on a non-tag ref)**: published at `/next/` (`https://<user>.github.io/<repo>/next/`).
-   - Pull requests and other branches do not trigger publishing.
+   - **Pull request previews (same-repository PR `opened`, `synchronize`, `reopened`)**: published at `/pr/<pr-number>/` (`https://<user>.github.io/<repo>/pr/<pr-number>/`), with the preview URL posted and updated in a sticky PR comment and workflow job summary.
+   - **Automatic cleanup (same-repository PR `closed`)**: removes `/pr/<pr-number>/` from `gh-pages` and updates the sticky PR comment if present.
+   - **Fork pull requests**: preview publishing and PR commenting are skipped automatically so untrusted fork code never runs with write permissions.
