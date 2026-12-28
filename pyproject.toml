@@ -63,7 +63,7 @@ source = "vcs"
 [tool.ruff.lint]
 select = ["ALL"]
 #["I", "UP", "C90", "TRY", "TD", "S", "BLE", "B", "A", "C4", "FURB", "ERA", "Q", "F", "E"]
-extend-ignore = ["COM812", "D103", "TD002", "TD003", "FIX002"]
+extend-ignore = ["COM812", "CPY001", "D103", "TD002", "TD003", "FIX002"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "pep257"
