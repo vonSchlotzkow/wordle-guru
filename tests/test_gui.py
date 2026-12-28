@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import flet as ft
 import pytest
@@ -15,6 +15,14 @@ MOCK_WORDS = [
     Word("stern", 7),
     Word("crane", 6),
 ]
+
+
+def _trigger_row_tap(row: ft.DataRow) -> None:
+    assert row.on_tap is not None
+    assert row.on_double_tap is None
+    assert row.on_select_change is None
+    handler = cast("Callable[[Any], Any]", row.on_tap)
+    handler(None)
 
 
 def _fake_loader(_lang: str, wordlength: int, *, asciionly: bool) -> list[Word]:
@@ -76,9 +84,12 @@ def test_gui_app_assist_workflow() -> None:
     assert app.session.remaining_count == 1
     assert len(app.suggestions_area.table.rows) == 1
 
-    # Selecting a suggestion prefills the input field
-    app.select_suggestion("pixel")
+    # Selecting a suggestion via row on_tap prefills the input without auto-submit
+    app.guessing_area.error_text.value = "old error"
+    _trigger_row_tap(app.suggestions_area.table.rows[0])
     assert app.guessing_area.next_guess.value == "pixel"
+    assert app.guessing_area.error_text.value == ""
+    assert len(app.session.entries) == 1
 
     # Undo and reset refresh suggestions
     app.undo_guess()
@@ -181,3 +192,40 @@ def test_gui_web_runtime_handles_async_error(
         app.suggestions_area.status_text.value or ""
     )
     assert app.suggestions_area.loading_ring.visible is False
+
+
+def test_gui_suggestion_table_scrolling_and_tap_prefill_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tasks_scheduled: list[Any] = []
+    updated = False
+
+    class FakePage:
+        def run_task(self, handler: Callable[[], Any]) -> None:
+            tasks_scheduled.append(handler)
+
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader)
+    app.start_dictionary_load()
+
+    table = app.suggestions_area.table
+    assert table.scroll == ft.ScrollMode.AUTO
+    assert table.expand is True
+    assert isinstance(app.suggestions_area.content, ft.Column)
+    assert table in app.suggestions_area.content.controls
+
+    monkeypatch.setattr(app, "_mounted_page", FakePage)
+
+    def mark_updated() -> None:
+        nonlocal updated
+        updated = True
+
+    monkeypatch.setattr(app, "update", mark_updated)
+
+    expected_word = app.session.suggestions[0].word
+    _trigger_row_tap(table.rows[0])
+
+    assert app.guessing_area.next_guess.value == expected_word
+    assert app.session.entries == []
+    assert updated is True
+    assert tasks_scheduled == []

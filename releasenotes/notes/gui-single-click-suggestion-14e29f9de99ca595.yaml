@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Enabled scrolling mode directly on the Flet GUI suggestions
+    ``DataTable`` so single-clicking/tapping a suggestion row reliably
+    prefills the next-guess input without forcing focus or auto-submitting
+    (mobile-friendly).

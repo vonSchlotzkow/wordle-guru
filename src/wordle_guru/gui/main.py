@@ -233,6 +233,8 @@ class SuggestionArea(ft.Container):
                 ft.DataColumn(label="Word"),
             ],
             rows=[],
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
         )
         self.content = ft.Column(
             expand=True,
@@ -243,11 +245,7 @@ class SuggestionArea(ft.Container):
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=8,
                 ),
-                ft.Column(
-                    controls=[self.table],
-                    scroll=ft.ScrollMode.AUTO,
-                    expand=True,
-                ),
+                self.table,
             ],
         )
         self.expand = True
