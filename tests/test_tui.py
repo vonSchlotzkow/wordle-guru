@@ -1,10 +1,8 @@
 import asyncio
 import os
 import sys
-from io import StringIO
 
 import pytest
-from rich.console import Console
 from textual.widgets import Button, DataTable, Input, Static
 
 from wordle_guru.model import LetterState, Word
@@ -46,18 +44,15 @@ def test_tui_startup_validation_and_tile_cycling() -> None:
             assert "expected 5" in str(err.render())
             assert app.session.entries == []
 
-            # Valid guess submitted with Enter adds tiles and updates Rich summary
+            # Valid guess submitted with Enter adds tiles once (no duplicate summary)
             guess_input.value = "regen"
             guess_input.focus()
             await pilot.press("enter")
             await pilot.pause()
             assert len(app.session.entries) == 1
             assert app.session.entries[0].hint_str == "....."
-
-            summary_widget = app.query_one("#rich-summary", Static)
-            buf = StringIO()
-            Console(file=buf, width=80).print(summary_widget.content)
-            assert "regen" in buf.getvalue()
+            assert not app.query("#rich-summary")
+            assert str(app.query_one("#tile-0-0", Button).label) == "R"
 
             # Cycle tile (row 0, col 3: 'e') via click then keyboard: . -> o -> x
             await pilot.click("#tile-0-3")
@@ -162,7 +157,7 @@ def test_tui_responsive_wide_tall_120x35() -> None:
                 <= MAX_WIDE_SUGGESTIONS_WIDTH
             )
             assert app.query_one("#guessing-pane").size.width >= MIN_WIDE_GUESSING_WIDTH
-            assert app.query_one("#rich-summary").display is True
+            assert not app.query("#rich-summary")
 
             guess_input = app.query_one("#guess-input", Input)
             guess_input.value = "regen"
@@ -188,7 +183,7 @@ def test_tui_responsive_short_80x24() -> None:
             assert short_app.query_one("#compact-settings-bar").display is True
             assert short_app.query_one("#settings-bar").display is False
             assert short_app.query_one("#validation-error").display is False
-            assert short_app.query_one("#rich-summary").display is False
+            assert not short_app.query("#rich-summary")
 
             guess_input = short_app.query_one("#guess-input", Input)
             guess_input.value = "regen"
@@ -202,15 +197,6 @@ def test_tui_responsive_short_80x24() -> None:
             assert short_app.query_one("#guess-board").size.height > 0
             assert short_app.query_one("#suggestions-table").size.height > 0
             assert short_app.query_one("#input-row").size.height > 0
-
-            # Toggle Rich summary with 'h'
-            short_app.query_one("#suggestions-table").focus()
-            await pilot.press("h")
-            await pilot.pause()
-            assert short_app.query_one("#rich-summary").display is True
-            await pilot.press("h")
-            await pilot.pause()
-            assert short_app.query_one("#rich-summary").display is False
 
             # Toggle settings panel via button and 'c' key without losing state
             guess_input.value = "pix"

@@ -3,15 +3,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Reuse shared Rich rendering
-The TUI SHALL reuse the shared Rich rendering helpers for displaying styled guess/hint feedback summaries and formatting suggestion data where applicable, showing the multi-line guess/hint summary panel by default on tall terminals (`>= 28` rows) while allowing it to be collapsed/hidden by default on short terminals (`< 28` rows) so interactive guesses, suggestions, and input remain usable.
+The TUI SHALL reuse the shared Rich rendering helpers for canonical guess/hint tile colors and formatting suggestion data where applicable, displaying each active guess once using the interactive colored letter-tile board without a duplicate text summary panel.
 
 #### Scenario: Styled guess/hint history summary
-- **WHEN** one or more guesses are active and the terminal has at least 28 rows
-- **THEN** the TUI displays the styled guess/hint summary produced by the shared Rich renderable alongside or within the interactive board
-
-#### Scenario: Styled guess/hint history summary hidden by default on short terminals
-- **WHEN** one or more guesses are active and the terminal has fewer than 28 rows
-- **THEN** the multi-line Rich summary panel is hidden by default to avoid duplicating the interactive guess board (while remaining updated and toggleable on demand)
+- **WHEN** one or more guesses are active in the TUI
+- **THEN** each guess is displayed once as a row of colored uppercase letter tiles using the shared hint-state color palette from the Rich rendering module, with no duplicate Rich summary panel below the board
 
 ## ADDED Requirements
 
@@ -20,7 +16,7 @@ The TUI SHALL adapt its layout on terminal resize using width and height breakpo
 
 #### Scenario: Wide and tall terminal uses side-by-side full layout
 - **WHEN** the terminal is at least 80 columns wide and at least 28 rows tall
-- **THEN** the TUI displays the full settings bar, multi-row guess tiles, the Rich summary panel, and side-by-side guessing and suggestions panes
+- **THEN** the TUI displays the full settings bar, multi-row guess tiles, and side-by-side guessing and suggestions panes
 
 #### Scenario: Short terminal switches to compact tiles and single-row settings bar
 - **WHEN** the terminal has fewer than 28 rows (including standard `80x24`)

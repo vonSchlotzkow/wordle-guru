@@ -16,7 +16,6 @@ from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
 logger = logging.getLogger(__name__)
 
 try:
-    from rich.console import Group
     from textual import events, work
     from textual.app import App, ComposeResult
     from textual.binding import Binding
@@ -260,16 +259,16 @@ class WordleGuruTUI(App[None]):
         padding: 0;
     }
     .state-absent {
-        background: $surface-lighten-2;
-        color: $text;
+        background: __ABSENT_BG__;
+        color: __ABSENT_FG__;
     }
     .state-present {
-        background: #b59f3b;
-        color: #111111;
+        background: __PRESENT_BG__;
+        color: __PRESENT_FG__;
     }
     .state-correct {
-        background: #538d4e;
-        color: #ffffff;
+        background: __CORRECT_BG__;
+        color: __CORRECT_FG__;
     }
     .remove-row {
         min-width: 4;
@@ -282,20 +281,6 @@ class WordleGuruTUI(App[None]):
         height: 1;
         border: none;
         padding: 0;
-    }
-    #rich-summary {
-        height: auto;
-        max-height: 10;
-        overflow-y: auto;
-        margin: 1 0;
-    }
-    .short #rich-summary {
-        display: none;
-        margin: 0;
-        max-height: 6;
-    }
-    .short #rich-summary.force-visible {
-        display: block;
     }
     #validation-error {
         display: none;
@@ -320,13 +305,21 @@ class WordleGuruTUI(App[None]):
         height: 1fr;
     }
     """
+    for _state, _key_prefix in (
+        (LetterState.ABSENT, "ABSENT"),
+        (LetterState.PRESENT, "PRESENT"),
+        (LetterState.CORRECT, "CORRECT"),
+    ):
+        _fg, _bg = rich_render.TILE_COLORS[_state]
+        CSS = CSS.replace(f"__{_key_prefix}_FG__", _fg).replace(
+            f"__{_key_prefix}_BG__", _bg
+        )
 
     BINDINGS = (
         Binding("a", "focus_input", "Focus input"),
         Binding("u", "undo_guess", "Undo"),
         Binding("r", "reset_guesses", "Reset"),
         Binding("c", "toggle_settings", "Settings"),
-        Binding("h", "toggle_summary", "Summary"),
         Binding("q", "quit", "Quit"),
     )
 
@@ -345,7 +338,6 @@ class WordleGuruTUI(App[None]):
         self._error_message = ""
         self._was_compact = False
         self._settings_expanded = False
-        self._summary_expanded = False
 
     def compose(self) -> ComposeResult:
         """Build the Assist-mode widget tree."""
@@ -385,7 +377,6 @@ class WordleGuruTUI(App[None]):
         with Horizontal(id="main-area"):
             with Vertical(id="guessing-pane"):
                 yield ScrollableContainer(id="guess-board")
-                yield Static("", id="rich-summary")
                 yield Static("", id="validation-error")
                 with Horizontal(id="input-row"):
                     yield Input(
@@ -428,9 +419,6 @@ class WordleGuruTUI(App[None]):
         self.screen.set_class(is_short, "short")
         self.query_one("#settings-bar", Horizontal).set_class(
             is_compact and self._settings_expanded, "expanded"
-        )
-        self.query_one("#rich-summary", Static).set_class(
-            is_short and self._summary_expanded, "force-visible"
         )
 
     def _set_validation_error(self, message: str) -> None:
@@ -515,17 +503,6 @@ class WordleGuruTUI(App[None]):
             )
             board.mount(row)
 
-    def _refresh_rich_summary(self) -> None:
-        summary = self.query_one("#rich-summary", Static)
-        if not self.session.entries:
-            summary.update("")
-            return
-        panels = [
-            rich_render.render_guess_hint(entry.guess, entry.hint_str)
-            for entry in self.session.entries
-        ]
-        summary.update(Group(*panels))
-
     def _refresh_suggestions(self) -> None:
         table = self.query_one("#suggestions-table", DataTable)
         table.clear(columns=False)
@@ -545,7 +522,6 @@ class WordleGuruTUI(App[None]):
         guess_input.placeholder = f"Enter {self.session.wordlength}-letter guess"
         self._refresh_status()
         self._refresh_board()
-        self._refresh_rich_summary()
         self._refresh_suggestions()
 
     def _submit_guess(self) -> None:
@@ -584,15 +560,6 @@ class WordleGuruTUI(App[None]):
             self._settings_expanded, "expanded"
         )
 
-    def action_toggle_summary(self) -> None:
-        """Toggle visibility of the Rich summary panel on short terminals."""
-        if not self.screen.has_class("short"):
-            return
-        self._summary_expanded = not self._summary_expanded
-        self.query_one("#rich-summary", Static).set_class(
-            self._summary_expanded, "force-visible"
-        )
-
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle Enter in the next-guess input."""
         if event.input.id == "guess-input":
@@ -605,7 +572,6 @@ class WordleGuruTUI(App[None]):
             new_state = self.session.cycle_tile(button.row_index, button.col_index)
             button.set_state(new_state)
             self._refresh_status()
-            self._refresh_rich_summary()
             self._refresh_suggestions()
         elif isinstance(button, RemoveGuessButton):
             self.session.remove_guess(button.row_index)
