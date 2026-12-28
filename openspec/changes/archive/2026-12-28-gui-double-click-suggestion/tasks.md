@@ -14,7 +14,7 @@
 ## 3. Verification
 
 - [x] 3.1 Run `.venv/bin/pytest tests/test_gui.py` and `.venv/bin/ty check` (plus ruff / lint check if installed) and verify all checks pass.
-- [ ] 3.2 Manually verify in the launched GUI (`wordle-guru-gui`): the suggestions table scrolls with a fixed header and clicking a row prefills `next_guess` without submitting or forcing focus. (If headless/no interactive display is available, note manual UI check as pending for the user.)
+- [x] 3.2 Manually verify in the launched GUI (`wordle-guru-gui`): the suggestions table scrolls with a fixed header and clicking a row prefills `next_guess` without submitting or forcing focus. (If headless/no interactive display is available, note manual UI check as pending for the user.)
 
 ## Workflow follow-up
 

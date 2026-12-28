@@ -18,8 +18,8 @@ The Flet GUI SHALL provide v1 Assist mode only (omitting Play mode controls), wi
 - **THEN** the guess row appears with all-absent (`.`) tiles, clicking a tile cycles `.` -> `o` -> `x` -> `.` with matching color feedback, and the remaining count and suggestions table update immediately
 
 #### Scenario: Selecting a suggestion
-- **WHEN** the user clicks/selects a word in the suggestions table
-- **THEN** the next-guess input is populated with that word
+- **WHEN** the user clicks/taps a row in the suggestions table
+- **THEN** the next-guess input is populated with that word without auto-submitting or forcing input focus (avoiding unwanted mobile keyboard pop-ups)
 
 #### Scenario: Invalid guess and dictionary errors
 - **WHEN** the user submits a guess with mismatched length or dictionary loading fails
