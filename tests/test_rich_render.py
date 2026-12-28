@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from rich.panel import Panel
 from rich.text import Text
 
 from wordle_guru import rich_render
@@ -17,7 +16,7 @@ def test_hint_styles_cover_all_letter_states() -> None:
         assert state in rich_render.HINT_STYLES
 
 
-def test_render_guess_hint_text_and_panel() -> None:
+def test_render_guess_hint_text_and_tiles() -> None:
     text = rich_render.render_guess_hint_text("abc", ".ox")
     assert isinstance(text, Text)
     assert text.plain == "abc"
@@ -27,10 +26,24 @@ def test_render_guess_hint_text_and_panel() -> None:
         rich_render.HINT_STYLES[LetterState.CORRECT],
     ]
 
-    panel = rich_render.render_guess_hint("abc", ".ox")
-    assert isinstance(panel, Panel)
-    assert isinstance(panel.renderable, Text)
-    assert panel.renderable.plain == "abc"
+    tiles = rich_render.render_guess_hint("abc", ".ox")
+    assert isinstance(tiles, Text)
+    lines = tiles.plain.splitlines()
+    assert lines == [
+        " " * 17,
+        "  A     B     C  ",
+        " " * 17,
+    ]
+    buf = StringIO()
+    Console(file=buf, width=80).print(tiles)
+    rendered = buf.getvalue()
+    assert "  A  " in rendered
+    assert "  B  " in rendered
+    assert "  C  " in rendered
+    styled_spans = [span.style for span in tiles.spans if span.style]
+    assert rich_render.HINT_STYLES[LetterState.ABSENT] in styled_spans
+    assert rich_render.HINT_STYLES[LetterState.PRESENT] in styled_spans
+    assert rich_render.HINT_STYLES[LetterState.CORRECT] in styled_spans
 
 
 def test_render_guess_hint_rejects_mismatched_length_and_unknown_state() -> None:

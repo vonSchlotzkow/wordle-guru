@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError
@@ -15,8 +16,7 @@ from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
 logger = logging.getLogger(__name__)
 
 try:
-    from rich.console import Group
-    from textual import work
+    from textual import events, work
     from textual.app import App, ComposeResult
     from textual.binding import Binding
     from textual.containers import Horizontal, ScrollableContainer, Vertical
@@ -57,6 +57,9 @@ _STATE_CLASS: dict[LetterState, str] = {
     LetterState.PRESENT: "state-present",
     LetterState.CORRECT: "state-correct",
 }
+
+NARROW_WIDTH = 80
+SHORT_HEIGHT = 28
 
 
 def _app_version() -> str:
@@ -120,11 +123,47 @@ class WordleGuruTUI(App[None]):
 
     TITLE = f"wordle-guru {_app_version()} (Assist)"
     CSS = """
+    #compact-settings-bar {
+        display: none;
+        height: 1;
+        padding: 0 1;
+        background: $surface;
+        align: left middle;
+    }
+    .narrow #compact-settings-bar,
+    .short #compact-settings-bar {
+        display: block;
+    }
+    #compact-settings-summary {
+        width: 1fr;
+        height: 1;
+        content-align: left middle;
+        color: $text-muted;
+    }
+    .compact-btn {
+        height: 1;
+        min-width: 5;
+        width: auto;
+        border: none;
+        padding: 0 1;
+        margin-left: 1;
+    }
     #settings-bar {
         height: auto;
         padding: 0 1;
         align: left middle;
-        dock: top;
+    }
+    .narrow #settings-bar,
+    .short #settings-bar {
+        display: none;
+    }
+    .narrow #settings-bar.expanded {
+        display: block;
+        layout: vertical;
+        height: auto;
+    }
+    .short #settings-bar.expanded {
+        display: block;
     }
     #lang-select {
         width: 14;
@@ -160,24 +199,50 @@ class WordleGuruTUI(App[None]):
     }
     #main-area {
         height: 1fr;
+        layout: horizontal;
+    }
+    .narrow #main-area {
+        layout: vertical;
     }
     #guessing-pane {
         width: 1fr;
+        height: 1fr;
         padding: 1;
+    }
+    .narrow #guessing-pane,
+    .short #guessing-pane {
+        padding: 0 1;
     }
     #suggestions-pane {
         width: 38;
+        max-width: 45%;
+        height: 1fr;
         padding: 1;
         border-left: solid $surface-lighten-2;
     }
+    .short #suggestions-pane {
+        padding: 0 1;
+    }
+    .narrow #suggestions-pane {
+        width: 1fr;
+        max-width: 100%;
+        height: 1fr;
+        padding: 0 1;
+        border-left: none;
+        border-top: solid $surface-lighten-2;
+    }
     #guess-board {
         height: 1fr;
-        min-height: 5;
+        min-height: 1;
     }
     .guess-row {
         height: 3;
         margin-bottom: 1;
         align: left middle;
+    }
+    .short .guess-row {
+        height: 1;
+        margin-bottom: 0;
     }
     .tile {
         min-width: 5;
@@ -186,32 +251,44 @@ class WordleGuruTUI(App[None]):
         margin-right: 1;
         text-style: bold;
     }
+    .short .tile {
+        min-width: 5;
+        width: 5;
+        height: 1;
+        border: none;
+        padding: 0;
+    }
     .state-absent {
-        background: $surface-lighten-2;
-        color: $text;
+        background: __ABSENT_BG__;
+        color: __ABSENT_FG__;
     }
     .state-present {
-        background: #b59f3b;
-        color: #111111;
+        background: __PRESENT_BG__;
+        color: __PRESENT_FG__;
     }
     .state-correct {
-        background: #538d4e;
-        color: #ffffff;
+        background: __CORRECT_BG__;
+        color: __CORRECT_FG__;
     }
     .remove-row {
         min-width: 4;
         width: 4;
         height: 3;
     }
-    #rich-summary {
-        height: auto;
-        max-height: 10;
-        overflow-y: auto;
-        margin: 1 0;
+    .short .remove-row {
+        min-width: 3;
+        width: 3;
+        height: 1;
+        border: none;
+        padding: 0;
     }
     #validation-error {
+        display: none;
         height: 1;
         color: $error;
+    }
+    #validation-error.visible {
+        display: block;
     }
     #input-row {
         height: 3;
@@ -228,11 +305,21 @@ class WordleGuruTUI(App[None]):
         height: 1fr;
     }
     """
+    for _state, _key_prefix in (
+        (LetterState.ABSENT, "ABSENT"),
+        (LetterState.PRESENT, "PRESENT"),
+        (LetterState.CORRECT, "CORRECT"),
+    ):
+        _fg, _bg = rich_render.TILE_COLORS[_state]
+        CSS = CSS.replace(f"__{_key_prefix}_FG__", _fg).replace(
+            f"__{_key_prefix}_BG__", _bg
+        )
 
     BINDINGS = (
         Binding("a", "focus_input", "Focus input"),
         Binding("u", "undo_guess", "Undo"),
         Binding("r", "reset_guesses", "Reset"),
+        Binding("c", "toggle_settings", "Settings"),
         Binding("q", "quit", "Quit"),
     )
 
@@ -249,10 +336,22 @@ class WordleGuruTUI(App[None]):
         self._load_request_id = 0
         self._loading = False
         self._error_message = ""
+        self._was_compact = False
+        self._settings_expanded = False
 
     def compose(self) -> ComposeResult:
         """Build the Assist-mode widget tree."""
         yield Header()
+        with Horizontal(id="compact-settings-bar"):
+            yield Static(self._format_settings_summary(), id="compact-settings-summary")
+            yield Button("Undo", id="compact-undo-button", classes="compact-btn")
+            yield Button(
+                "Reset",
+                id="compact-reset-button",
+                variant="warning",
+                classes="compact-btn",
+            )
+            yield Button("Cfg", id="settings-toggle-button", classes="compact-btn")
         with Horizontal(id="settings-bar"):
             yield Select(
                 [(lang, lang) for lang in sorted(services.DICTIONARY)],
@@ -278,7 +377,6 @@ class WordleGuruTUI(App[None]):
         with Horizontal(id="main-area"):
             with Vertical(id="guessing-pane"):
                 yield ScrollableContainer(id="guess-board")
-                yield Static("", id="rich-summary")
                 yield Static("", id="validation-error")
                 with Horizontal(id="input-row"):
                     yield Input(
@@ -291,11 +389,42 @@ class WordleGuruTUI(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        """Configure the suggestions table and begin loading the dictionary."""
+        """Configure the suggestions table, apply layout mode, and load dictionary."""
         table = self.query_one("#suggestions-table", DataTable)
         table.add_columns("#", "Coverage", "Word")
+        self._apply_responsive_classes(self.size.width, self.size.height)
         self._refresh_views()
         self._start_dictionary_load()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Update responsive CSS classes when the terminal is resized."""
+        if not self.screen_stack or not self.screen.is_mounted:
+            return
+        self._apply_responsive_classes(event.size.width, event.size.height)
+
+    def _format_settings_summary(self) -> str:
+        parts = [self.session.lang, str(self.session.wordlength)]
+        if self.session.asciionly:
+            parts.append("ASCII")
+        return " | ".join(parts)
+
+    def _apply_responsive_classes(self, width: int, height: int) -> None:
+        is_narrow = width < NARROW_WIDTH
+        is_short = height < SHORT_HEIGHT
+        is_compact = is_narrow or is_short
+        if is_compact and not self._was_compact:
+            self._settings_expanded = False
+        self._was_compact = is_compact
+        self.screen.set_class(is_narrow, "narrow")
+        self.screen.set_class(is_short, "short")
+        self.query_one("#settings-bar", Horizontal).set_class(
+            is_compact and self._settings_expanded, "expanded"
+        )
+
+    def _set_validation_error(self, message: str) -> None:
+        error_label = self.query_one("#validation-error", Static)
+        error_label.update(message)
+        error_label.set_class(bool(message), "visible")
 
     def _start_dictionary_load(self) -> None:
         self._load_request_id += 1
@@ -374,17 +503,6 @@ class WordleGuruTUI(App[None]):
             )
             board.mount(row)
 
-    def _refresh_rich_summary(self) -> None:
-        summary = self.query_one("#rich-summary", Static)
-        if not self.session.entries:
-            summary.update("")
-            return
-        panels = [
-            rich_render.render_guess_hint(entry.guess, entry.hint_str)
-            for entry in self.session.entries
-        ]
-        summary.update(Group(*panels))
-
     def _refresh_suggestions(self) -> None:
         table = self.query_one("#suggestions-table", DataTable)
         table.clear(columns=False)
@@ -397,22 +515,23 @@ class WordleGuruTUI(App[None]):
             )
 
     def _refresh_views(self) -> None:
+        self.query_one("#compact-settings-summary", Static).update(
+            self._format_settings_summary()
+        )
         guess_input = self.query_one("#guess-input", Input)
         guess_input.placeholder = f"Enter {self.session.wordlength}-letter guess"
         self._refresh_status()
         self._refresh_board()
-        self._refresh_rich_summary()
         self._refresh_suggestions()
 
     def _submit_guess(self) -> None:
         guess_input = self.query_one("#guess-input", Input)
-        error_label = self.query_one("#validation-error", Static)
         try:
             self.session.add_guess(guess_input.value)
         except ValueError as exc:
-            error_label.update(str(exc))
+            self._set_validation_error(str(exc))
             return
-        error_label.update("")
+        self._set_validation_error("")
         guess_input.value = ""
         self._refresh_views()
 
@@ -423,14 +542,23 @@ class WordleGuruTUI(App[None]):
     def action_undo_guess(self) -> None:
         """Remove the last guess row and refresh suggestions."""
         if self.session.undo() is not None:
-            self.query_one("#validation-error", Static).update("")
+            self._set_validation_error("")
             self._refresh_views()
 
     def action_reset_guesses(self) -> None:
         """Clear all guesses while preserving current settings."""
         self.session.reset()
-        self.query_one("#validation-error", Static).update("")
+        self._set_validation_error("")
         self._refresh_views()
+
+    def action_toggle_settings(self) -> None:
+        """Expand or collapse the full settings bar in compact modes."""
+        if not self._was_compact:
+            return
+        self._settings_expanded = not self._settings_expanded
+        self.query_one("#settings-bar", Horizontal).set_class(
+            self._settings_expanded, "expanded"
+        )
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle Enter in the next-guess input."""
@@ -438,23 +566,24 @@ class WordleGuruTUI(App[None]):
             self._submit_guess()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle clicks/activations for tiles, remove, add, undo, and reset."""
+        """Handle clicks/activations for tiles, remove, add, undo, reset, and cfg."""
         button = event.button
         if isinstance(button, TileButton):
             new_state = self.session.cycle_tile(button.row_index, button.col_index)
             button.set_state(new_state)
             self._refresh_status()
-            self._refresh_rich_summary()
             self._refresh_suggestions()
         elif isinstance(button, RemoveGuessButton):
             self.session.remove_guess(button.row_index)
             self._refresh_views()
         elif button.id == "add-button":
             self._submit_guess()
-        elif button.id == "undo-button":
+        elif button.id in {"undo-button", "compact-undo-button"}:
             self.action_undo_guess()
-        elif button.id == "reset-button":
+        elif button.id in {"reset-button", "compact-reset-button"}:
             self.action_reset_guesses()
+        elif button.id == "settings-toggle-button":
+            self.action_toggle_settings()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         """Reload the dictionary when language or word length changes."""
@@ -488,6 +617,19 @@ class WordleGuruTUI(App[None]):
         guess_input.focus()
 
 
+def _clear_stale_terminal_size_env() -> None:
+    """Drop stale ``LINES``/``COLUMNS`` env vars when a real TTY size is available."""
+    if not sys.stdout.isatty():
+        return
+    try:
+        size = os.get_terminal_size()
+    except (OSError, ValueError):
+        return
+    if size.columns > 0 and size.lines > 0:
+        os.environ.pop("COLUMNS", None)
+        os.environ.pop("LINES", None)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the ``wordle-guru-tui`` console script."""
     parser = argparse.ArgumentParser(
@@ -495,6 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Interactive Assist-mode Textual TUI for Wordle Guru.",
     )
     parser.parse_args(argv)
+    _clear_stale_terminal_size_env()
     WordleGuruTUI().run()
     return 0
 

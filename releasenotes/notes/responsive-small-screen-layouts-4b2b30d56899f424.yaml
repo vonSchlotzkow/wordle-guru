@@ -1,0 +1,24 @@
+---
+features:
+  - |
+    Optimized the Flet GUI layout for small screens and virtual keyboards:
+    narrow viewports stack vertically with a collapsible settings bar,
+    auto-scaled horizontally scrollable guess tiles, and a bottom-pinned
+    input row; narrow+short viewports (e.g. virtual keyboard open) show a
+    horizontal scrollable strip of suggestion chips alongside guesses and
+    input (tap prefills without forcing focus).
+  - |
+    Optimized the Textual TUI layout for small terminals (including 80x24
+    and narrower split/mobile screens): ignores stale ``LINES``/``COLUMNS``
+    env vars when a real TTY size is available so the TUI fills the full
+    terminal, collapses settings into a single-row summary/action bar
+    (toggle with ``c``; stacks vertically when expanded on narrow screens),
+    stacks panes vertically below 80 columns, switches to 1-row borderless
+    tiles (5 cols wide for easier touch targeting) below 28 rows, hides
+    empty validation errors, and removes the duplicate Rich summary panel
+    so each guess appears once as colored uppercase letter tiles.
+  - |
+    Updated ``rich_render.render_guess_hint()`` and the CLI ``suggest``
+    output to render guesses in the same colored uppercase letter-tile
+    style as the TUI, sharing one canonical ``TILE_COLORS`` palette across
+    both terminal frontends.

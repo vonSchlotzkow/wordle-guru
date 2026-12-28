@@ -1,11 +1,12 @@
 import asyncio
-from io import StringIO
+import os
+import sys
 
-from rich.console import Console
+import pytest
 from textual.widgets import Button, DataTable, Input, Static
 
 from wordle_guru.model import LetterState, Word
-from wordle_guru.tui.main import WordleGuruTUI
+from wordle_guru.tui.main import WordleGuruTUI, _clear_stale_terminal_size_env
 
 MOCK_WORDS = [
     Word("pixel", 10),
@@ -43,18 +44,15 @@ def test_tui_startup_validation_and_tile_cycling() -> None:
             assert "expected 5" in str(err.render())
             assert app.session.entries == []
 
-            # Valid guess submitted with Enter adds tiles and updates Rich summary
+            # Valid guess submitted with Enter adds tiles once (no duplicate summary)
             guess_input.value = "regen"
             guess_input.focus()
             await pilot.press("enter")
             await pilot.pause()
             assert len(app.session.entries) == 1
             assert app.session.entries[0].hint_str == "....."
-
-            summary_widget = app.query_one("#rich-summary", Static)
-            buf = StringIO()
-            Console(file=buf, width=80).print(summary_widget.content)
-            assert "regen" in buf.getvalue()
+            assert not app.query("#rich-summary")
+            assert str(app.query_one("#tile-0-0", Button).label) == "R"
 
             # Cycle tile (row 0, col 3: 'e') via click then keyboard: . -> o -> x
             await pilot.click("#tile-0-3")
@@ -98,18 +96,18 @@ def test_tui_select_undo_and_reset() -> None:
             await pilot.pause()
             assert guess_input.value == "pixel"
 
-            # Undo removes the guess row
-            await pilot.click("#undo-button")
+            # Undo removes the guess row via compact bar at default 80x24
+            await pilot.click("#compact-undo-button")
             await pilot.pause()
             assert app.session.entries == []
             assert table.row_count == len(MOCK_WORDS)
 
-            # Add again and reset
+            # Add again and reset via compact bar
             guess_input.value = "stern"
             await pilot.click("#add-button")
             await pilot.pause()
             assert len(app.session.entries) == 1
-            await pilot.click("#reset-button")
+            await pilot.click("#compact-reset-button")
             await pilot.pause()
             assert app.session.entries == []
             assert table.row_count == len(MOCK_WORDS)
@@ -133,3 +131,151 @@ def test_tui_dictionary_load_error() -> None:
             assert app.query_one("#add-button", Button).disabled is False
 
     asyncio.run(run())
+
+
+MAX_WIDE_SUGGESTIONS_WIDTH = 38
+MIN_WIDE_GUESSING_WIDTH = 80
+TALL_TILE_OUTER_HEIGHT = 3
+MIN_STACKED_PANE_WIDTH = 44
+WIDE_SHORT_TILE_WIDTH = 5
+COMPACT_TERMINAL_WIDTH = 48
+
+
+def test_tui_responsive_wide_tall_120x35() -> None:
+    async def run() -> None:
+        app = WordleGuruTUI(dict_loader=_fake_loader)
+        async with app.run_test(size=(120, 35)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            assert not app.screen.has_class("narrow")
+            assert not app.screen.has_class("short")
+            assert app.query_one("#settings-bar").display is True
+            assert app.query_one("#compact-settings-bar").display is False
+            assert (
+                app.query_one("#suggestions-pane").size.width
+                <= MAX_WIDE_SUGGESTIONS_WIDTH
+            )
+            assert app.query_one("#guessing-pane").size.width >= MIN_WIDE_GUESSING_WIDTH
+            assert not app.query("#rich-summary")
+
+            guess_input = app.query_one("#guess-input", Input)
+            guess_input.value = "regen"
+            guess_input.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one("#tile-0-0").outer_size.height == (
+                TALL_TILE_OUTER_HEIGHT
+            )
+
+    asyncio.run(run())
+
+
+def test_tui_responsive_short_80x24() -> None:
+    async def run() -> None:
+        short_app = WordleGuruTUI(dict_loader=_fake_loader)
+        async with short_app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            assert not short_app.screen.has_class("narrow")
+            assert short_app.screen.has_class("short")
+            assert short_app.query_one("#compact-settings-bar").display is True
+            assert short_app.query_one("#settings-bar").display is False
+            assert short_app.query_one("#validation-error").display is False
+            assert not short_app.query("#rich-summary")
+
+            guess_input = short_app.query_one("#guess-input", Input)
+            guess_input.value = "regen"
+            guess_input.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert short_app.query_one("#tile-0-0").outer_size.height == 1
+            assert short_app.query_one("#tile-0-0").outer_size.width == (
+                WIDE_SHORT_TILE_WIDTH
+            )
+            assert short_app.query_one("#guess-board").size.height > 0
+            assert short_app.query_one("#suggestions-table").size.height > 0
+            assert short_app.query_one("#input-row").size.height > 0
+
+            # Toggle settings panel via button and 'c' key without losing state
+            guess_input.value = "pix"
+            await pilot.click("#settings-toggle-button")
+            await pilot.pause()
+            assert short_app.query_one("#settings-bar").display is True
+            assert len(short_app.session.entries) == 1
+            assert guess_input.value == "pix"
+
+            short_app.query_one("#suggestions-table").focus()
+            await pilot.press("c")
+            await pilot.pause()
+            assert short_app.query_one("#settings-bar").display is False
+            assert len(short_app.session.entries) == 1
+            assert guess_input.value == "pix"
+
+    asyncio.run(run())
+
+
+def test_tui_responsive_narrow_short_48x20_stacks_vertically() -> None:
+    async def run() -> None:
+        app = WordleGuruTUI(dict_loader=_fake_loader)
+        async with app.run_test(size=(48, 20)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            assert app.screen.has_class("narrow")
+            assert app.screen.has_class("short")
+            assert app.query_one("#compact-settings-bar").display is True
+            assert app.query_one("#settings-bar").display is False
+
+            guessing = app.query_one("#guessing-pane")
+            suggestions = app.query_one("#suggestions-pane")
+            assert guessing.region.y < suggestions.region.y
+            assert guessing.size.width >= MIN_STACKED_PANE_WIDTH
+            assert suggestions.size.width >= MIN_STACKED_PANE_WIDTH
+            assert guessing.size.height > 0
+            assert suggestions.size.height > 0
+
+            guess_input = app.query_one("#guess-input", Input)
+            guess_input.value = "regen"
+            guess_input.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one("#tile-0-0").outer_size.height == 1
+            assert app.query_one("#guess-board").size.height > 0
+            assert app.query_one("#suggestions-table").size.height > 0
+            assert app.query_one("#input-row").size.height > 0
+
+            # Validation error becomes visible only when active
+            guess_input.value = "ab"
+            await pilot.click("#add-button")
+            await pilot.pause()
+            assert app.query_one("#validation-error").display is True
+
+            # Expanded settings bar stacks vertically in narrow mode (no right clip)
+            await pilot.click("#settings-toggle-button")
+            await pilot.pause()
+            assert app.query_one("#settings-bar").display is True
+            for sel in (
+                "#lang-select",
+                "#length-select",
+                "#ascii-checkbox",
+                "#undo-button",
+                "#reset-button",
+            ):
+                region = app.query_one(sel).region
+                assert region.x + region.width <= COMPACT_TERMINAL_WIDTH
+
+    asyncio.run(run())
+
+
+def test_clear_stale_terminal_size_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LINES", "24")
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(os, "get_terminal_size", lambda: os.terminal_size((55, 42)))
+
+    _clear_stale_terminal_size_env()
+
+    assert "LINES" not in os.environ
+    assert "COLUMNS" not in os.environ

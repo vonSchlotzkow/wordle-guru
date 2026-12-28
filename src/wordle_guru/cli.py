@@ -62,7 +62,9 @@ def suggest(
     if guess_hint:
         wordlength = len(guess_hint[0].guess)
     app.console.log(config, [(matcher.guess, matcher.hint) for matcher in guess_hint])
-    for gh in guess_hint:
+    for idx, gh in enumerate(guess_hint):
+        if idx > 0:
+            app.console.print()
         app.console.print(rich_render.render_guess_hint(gh.guess, gh.hint))
 
     processed_dict = services.processed_dictionary(
