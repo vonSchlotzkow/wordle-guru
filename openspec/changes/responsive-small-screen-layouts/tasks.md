@@ -1,0 +1,19 @@
+# Tasks
+
+## 1. Flet GUI responsive layout
+
+- [x] 1.1 Add viewport classification helpers (`is_narrow`, `is_short`, effective height from `page.height` and `page.media.view_insets.bottom`) and `_compute_tile_size()` in `src/wordle_guru/gui/main.py`; wire `page.on_resize` and `page.on_media_change` in `main()` / `WordleGuruApp` to apply layout changes idempotently without clearing input or guesses. Verify with unit tests in `tests/test_gui.py` covering wide+tall, narrow+tall, narrow+short (via both shrunk height and `view_insets.bottom`), wide+short, and unmounted default behavior.
+- [x] 1.2 Add a slim summary/action bar and collapsible `controls_panel` in `SettingsArea` (preserving existing control attributes and event handlers), hide the title line and collapse settings by default when entering narrow or short modes, and support toggling settings expansion without losing session state or input text. Verify in `tests/test_gui.py` that narrow/short mode collapses settings, toggling expands and re-collapses controls, and existing settings attributes remain wired.
+- [x] 1.3 Add the horizontally scrollable suggestion chip strip in `SuggestionArea` (keeping `table` mounted in `SuggestionArea.content.controls` with `scroll=ft.ScrollMode.AUTO` and `expand=True`), show chips in narrow+short mode and compact `DataTable` otherwise, and ensure tapping a chip calls `select_suggestion()` to prefill without forcing focus or auto-submitting. Verify in `tests/test_gui.py` across mode transitions and chip tap assertions.
+- [x] 1.4 Update `GuessingArea` and `_build_guess_rows()` to stack vertically in narrow modes with pinned input/Add at the bottom, scale tiles dynamically (min `28px`, capped height in short modes, proportional font size), enable horizontal scrolling on guess rows for long words, tighten padding in compact modes, and hide empty `error_text` (`visible=bool(value)`). Verify in `tests/test_gui.py` with word lengths 1, 5, and 10 at narrow widths (`320px`, `360px`) and confirm empty error text is hidden.
+
+## 2. Textual TUI responsive layout
+
+- [x] 2.1 Add `on_resize` (and initial `on_mount` application) in `src/wordle_guru/tui/main.py` to toggle `.narrow` (`width < 80`) and `.short` (`height < 28`) classes, bound `#suggestions-pane` width on wide terminals, and stack `#guessing-pane` above `#suggestions-pane` when `.narrow`. Verify with Textual pilot tests in `tests/test_tui.py` at `120x35`, `80x24`, and `48x20`.
+- [x] 2.2 Add a single-row `#compact-settings-bar` (showing concise settings summary plus Undo, Reset, and settings toggle) for `.narrow` / `.short` modes with a `c` keybinding to expand/collapse the full `#settings-bar` without losing guesses or input text. Verify in `tests/test_tui.py` that compact modes collapse `#settings-bar` by default and toggling via button and `c` key reveals and hides it.
+- [x] 2.3 Add `.short` CSS rules for 1-row borderless compact tiles and remove buttons, collapse `#validation-error` when empty, and hide `#rich-summary` by default on `< 28`-row terminals while keeping its content updated and adding an `h` keybinding to toggle its visibility. Verify in `tests/test_tui.py` at `80x24` and `48x20` that guess tiles, suggestions table, and input remain visible with positive heights, `#rich-summary` content still updates and toggles with `h`, and existing tests continue passing.
+
+## 3. Release note and verification
+
+- [x] 3.1 Add a concise Reno release note under `releasenotes/notes/` describing the responsive small-screen and virtual-keyboard-friendly GUI and TUI layouts, and verify with `reno lint` (or `uv run reno report --unreleased` if available).
+- [x] 3.2 Run the test suite, linter, and type checker (`uv run pytest tests/test_gui.py tests/test_tui.py`, `uv run ruff check src tests`, `uv run ty check`) and verify all checks pass with zero errors.

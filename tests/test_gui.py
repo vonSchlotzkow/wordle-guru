@@ -229,3 +229,212 @@ def test_gui_suggestion_table_scrolling_and_tap_prefill_only(
     assert app.session.entries == []
     assert updated is True
     assert tasks_scheduled == []
+
+
+def test_gui_viewport_classification_and_tile_scaling() -> None:
+    # Unmounted / unknown dimensions default to wide+tall
+    assert gui_main._classify_viewport(None, None) == (False, False)  # noqa: SLF001
+    assert gui_main._classify_viewport(0, 800) == (False, False)  # noqa: SLF001
+    assert gui_main._classify_viewport(1024, 768) == (False, False)  # noqa: SLF001
+    assert gui_main._classify_viewport(390, 844) == (True, False)  # noqa: SLF001
+    # Narrow + short via shrunk height or bottom view inset (virtual keyboard)
+    assert gui_main._classify_viewport(390, 420) == (True, True)  # noqa: SLF001
+    assert gui_main._classify_viewport(390, 760, 320) == (True, True)  # noqa: SLF001
+    # Wide + short (landscape phone)
+    assert gui_main._classify_viewport(844, 390) == (False, True)  # noqa: SLF001
+
+    short_five = gui_main._compute_tile_size(  # noqa: SLF001
+        360, 5, is_narrow=True, is_short=True
+    )
+    assert short_five == gui_main.SHORT_MAX_TILE_SIZE
+
+    narrow_ten = gui_main._compute_tile_size(  # noqa: SLF001
+        320, 10, is_narrow=True, is_short=False
+    )
+    assert narrow_ten == gui_main.MIN_TILE_SIZE
+
+    narrow_one = gui_main._compute_tile_size(  # noqa: SLF001
+        320, 1, is_narrow=True, is_short=False
+    )
+    assert narrow_one == gui_main.MAX_TILE_SIZE
+
+    narrow_seven = gui_main._compute_tile_size(  # noqa: SLF001
+        360, 7, is_narrow=True, is_short=False
+    )
+    assert gui_main.MIN_TILE_SIZE < narrow_seven < gui_main.MAX_TILE_SIZE
+
+
+def test_gui_responsive_narrow_tall_and_settings_toggle() -> None:
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader)
+    app.start_dictionary_load()
+
+    # Wide+tall default preserves title, full settings, side-by-side layout, table
+    assert app.title_text.visible is True
+    assert app.settings_area.compact_bar.visible is False
+    assert app.settings_area.controls_panel.visible is True
+    assert isinstance(app.body_container.content, ft.Row)
+    assert app.suggestions_area.table.visible is True
+    assert app.suggestions_area.chip_strip.visible is False
+    assert app.guessing_area.error_text.visible is False
+
+    # Add a guess with a matching hint so suggestions remain available
+    assert app.submit_guess("regen") is True
+    assert app.toggle_tile(0, 3) is LetterState.PRESENT
+    assert app.toggle_tile(0, 3) is LetterState.CORRECT
+    app.guessing_area.next_guess.value = "pix"
+
+    # Narrow+tall: stacks vertically, pins input at bottom, collapses settings
+    app.update_viewport(width=390, height=800, update_page=False)
+    assert app.title_text.visible is False
+    assert app.settings_area.compact_bar.visible is True
+    assert app.settings_area.controls_panel.visible is False
+    assert isinstance(app.body_container.content, ft.Column)
+    assert app.body_container.content.controls[-1] is app.guessing_area.input_row
+    assert app.suggestions_area.table.visible is True
+    assert app.suggestions_area.chip_strip.visible is False
+    assert app.session.entries[0].guess == "regen"
+    assert app.guessing_area.next_guess.value == "pix"
+
+    # Expanding/collapsing settings preserves guesses and input
+    app.toggle_settings(update_page=False)
+    assert app.settings_area.controls_panel.visible is True
+    app.toggle_settings(update_page=False)
+    assert app.settings_area.controls_panel.visible is False
+    assert app.session.entries[0].guess == "regen"
+    assert app.guessing_area.next_guess.value == "pix"
+
+    # Wide+short (landscape phone) keeps side-by-side with slim header & table
+    app.update_viewport(width=844, height=390, update_page=False)
+    assert app.title_text.visible is False
+    assert app.settings_area.compact_bar.visible is True
+    assert isinstance(app.body_container.content, ft.Row)
+    assert app.suggestions_area.table.visible is True
+    assert app.suggestions_area.chip_strip.visible is False
+    assert app.guessing_area.error_text.visible is False
+
+    # Back to wide+tall restores desktop chrome
+    app.update_viewport(width=1024, height=768, update_page=False)
+    assert app.title_text.visible is True
+    assert app.settings_area.compact_bar.visible is False
+    assert app.settings_area.controls_panel.visible is True
+    assert isinstance(app.body_container.content, ft.Row)
+    assert app.suggestions_area.table.visible is True
+
+
+def test_gui_responsive_keyboard_open_shows_chips_and_prefills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader)
+    app.start_dictionary_load()
+    assert app.submit_guess("regen") is True
+    assert app.toggle_tile(0, 3) is LetterState.PRESENT
+    assert app.toggle_tile(0, 3) is LetterState.CORRECT
+
+    # Narrow+short via virtual keyboard inset switches to chip strip
+    app.update_viewport(
+        width=390, height=800, view_insets_bottom=350, update_page=False
+    )
+    assert app.title_text.visible is False
+    assert app.settings_area.compact_bar.visible is True
+    assert isinstance(app.body_container.content, ft.Column)
+    assert app.suggestions_area.chip_strip.visible is True
+    assert app.suggestions_area.table.visible is False
+    assert app.suggestions_area.expand is False
+
+    # Guess rows scroll horizontally and cap tile height in short mode
+    guess_row = app.guessing_area.rows_column.controls[0]
+    assert isinstance(guess_row, ft.Row)
+    assert guess_row.scroll == ft.ScrollMode.AUTO
+    first_tile = guess_row.controls[0]
+    assert isinstance(first_tile, ft.Container)
+    assert first_tile.height == gui_main.SHORT_MAX_TILE_SIZE
+
+    # Tapping a suggestion chip prefills without auto-submit or forcing focus
+    tasks_scheduled: list[Any] = []
+
+    class FakePage:
+        def run_task(self, handler: Callable[[], Any]) -> None:
+            tasks_scheduled.append(handler)
+
+    monkeypatch.setattr(app, "_mounted_page", FakePage)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app._set_error("bad guess")  # noqa: SLF001
+    assert app.guessing_area.error_text.visible is True
+    chip = app.suggestions_area.chip_strip.controls[0]
+    assert isinstance(chip, ft.Chip)
+    assert chip.on_click is not None
+    expected_word = app.session.suggestions[0].word
+    cast("Callable[[Any], Any]", chip.on_click)(None)
+    assert app.guessing_area.next_guess.value == expected_word
+    assert app.guessing_area.error_text.value == ""
+    assert app.guessing_area.error_text.visible is False
+    assert len(app.session.entries) == 1
+    assert tasks_scheduled == []
+
+
+def test_gui_did_mount_binds_resize_and_media_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeInsets:
+        bottom = 320
+
+    class FakeMedia:
+        view_insets = FakeInsets()
+
+    class FakeMobilePage:
+        web = True
+        width = 360
+        height = 740
+        media = FakeMedia()
+        on_resize: Any = None
+        on_media_change: Any = None
+
+        def run_task(self, _handler: Callable[[], Any]) -> None:
+            pass
+
+    page = FakeMobilePage()
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader)
+    monkeypatch.setattr(app, "_mounted_page", lambda: page)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app.did_mount()
+
+    assert page.on_resize is not None
+    assert page.on_media_change is not None
+    assert app.suggestions_area.chip_strip.visible is True
+    assert app.settings_area.compact_bar.visible is True
+
+    # Simulate keyboard closing via media change
+    page.media.view_insets.bottom = 0
+    page.on_media_change(None)
+    assert app.suggestions_area.table.visible is True
+    assert app.suggestions_area.chip_strip.visible is False
+
+    # Simulate keyboard opening via browser resize event
+    resize_event = cast("Any", type("ResizeEvt", (), {"width": 360, "height": 420})())
+    page.on_resize(resize_event)
+    assert app.suggestions_area.chip_strip.visible is True
+    assert app.suggestions_area.table.visible is False
+
+
+def test_gui_long_word_tiles_scale_to_min_and_scroll() -> None:
+    app = gui_main.WordleGuruApp()
+    app.configure(
+        dict_loader=lambda _l, n, *, asciionly: (
+            [Word("a" * n, 1)] if asciionly else []
+        )
+    )
+    app.apply_settings(wordlength=10)
+    app.update_viewport(width=320, height=700, update_page=False)
+    assert app.submit_guess("abcdefghij") is True
+    row = app.guessing_area.rows_column.controls[0]
+    assert isinstance(row, ft.Row)
+    assert row.scroll == ft.ScrollMode.AUTO
+    tile = row.controls[0]
+    assert isinstance(tile, ft.Container)
+    assert tile.width == gui_main.MIN_TILE_SIZE
+    assert tile.height == gui_main.MIN_TILE_SIZE
