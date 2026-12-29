@@ -1,0 +1,18 @@
+---
+features:
+  - |
+    Bundled build-generated version metadata (``hatch-vcs``) and structured
+    Reno release notes (``reno-structured-output``) into Python distributions
+    and static Flet web builds with zero new runtime dependencies.
+  - |
+    Surfaced the current app version, unobtrusive ``in-work`` status when
+    unreleased notes exist, and full scrollable release notes across all
+    frontends: a version button/compact info icon and dialog in the Flet GUI,
+    a header indicator, ``n`` modal screen, and ``--version`` flag in the
+    Textual TUI, and ``wordle-guru --version`` plus
+    ``wordle-guru release-notes`` (with ``--in-work``/``--unreleased`` and
+    ``--json``) in the CLI.
+fixes:
+  - |
+    Resolved the actual VCS application version inside static Flet web
+    deployments instead of falling back to ``dev``.

@@ -1,12 +1,24 @@
 import asyncio
 import os
 import sys
+from io import StringIO
 
 import pytest
+from rich.console import Console
 from textual.widgets import Button, DataTable, Input, Static
 
 from wordle_guru.model import LetterState, Word
-from wordle_guru.tui.main import WordleGuruTUI, _clear_stale_terminal_size_env
+from wordle_guru.release_notes import (
+    UNAVAILABLE_NOTES_MESSAGE,
+    ReleaseNotes,
+    load_release_notes,
+)
+from wordle_guru.tui import main as tui_main
+from wordle_guru.tui.main import (
+    ReleaseNotesModal,
+    WordleGuruTUI,
+    _clear_stale_terminal_size_env,
+)
 
 MOCK_WORDS = [
     Word("pixel", 10),
@@ -279,3 +291,140 @@ def test_clear_stale_terminal_size_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert "LINES" not in os.environ
     assert "COLUMNS" not in os.environ
+
+
+def _render_static(widget: Static) -> str:
+    buf = StringIO()
+    Console(file=buf, width=200).print(widget.content)
+    return buf.getvalue()
+
+
+def test_tui_header_and_release_notes_modal_with_unreleased_entries() -> None:
+    notes = load_release_notes(
+        {
+            "meta": {"title": "structured release notes"},
+            "relnotes": {
+                "v0.8.0-1": {
+                    "meta": {"released": False},
+                    "notes": {
+                        "features": ["Show bundled release notes in TUI."],
+                    },
+                },
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {
+                        "features": ["Responsive layouts."],
+                    },
+                },
+            },
+        }
+    )
+
+    async def run() -> None:
+        app = WordleGuruTUI(
+            dict_loader=_fake_loader,
+            release_notes=notes,
+            app_version_str="0.8.0.post1.dev1",
+        )
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            assert "0.8.0.post1.dev1" in app.title
+            assert app.sub_title == "in-work"
+
+            # Add a guess and draft input text before opening modal
+            guess_input = app.query_one("#guess-input", Input)
+            guess_input.value = "regen"
+            guess_input.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            guess_input.value = "pix"
+
+            # Move focus off the input so 'n' triggers the binding
+            app.query_one("#suggestions-table").focus()
+            await pilot.press("n")
+            await pilot.pause()
+
+            assert isinstance(app.screen, ReleaseNotesModal)
+            body = app.screen.query_one("#release-notes-body", Static)
+            rendered = _render_static(body)
+            assert "0.8.0.post1.dev1" in rendered
+            assert "In Work (Unreleased)" in rendered
+            assert "Show bundled release notes in TUI." in rendered
+            assert "v0.8.0" in rendered
+            assert "Responsive layouts." in rendered
+
+            # Dismissing with Escape preserves guesses and input
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, ReleaseNotesModal)
+            assert len(app.session.entries) == 1
+            assert app.query_one("#guess-input", Input).value == "pix"
+
+            # Re-open and dismiss via Close button
+            await pilot.press("n")
+            await pilot.pause()
+            assert isinstance(app.screen, ReleaseNotesModal)
+            await pilot.click("#close-release-notes")
+            await pilot.pause()
+            assert not isinstance(app.screen, ReleaseNotesModal)
+
+    asyncio.run(run())
+
+
+def test_tui_header_omits_in_work_on_tagged_release_and_handles_missing_notes() -> None:
+    tagged_notes = load_release_notes(
+        {
+            "meta": {},
+            "relnotes": {
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {"features": ["Released feature."]},
+                }
+            },
+        }
+    )
+
+    async def run() -> None:
+        tagged_app = WordleGuruTUI(
+            dict_loader=_fake_loader,
+            release_notes=tagged_notes,
+            app_version_str="0.8.0",
+        )
+        async with tagged_app.run_test(size=(100, 32)) as pilot:
+            await pilot.pause()
+            assert "0.8.0" in tagged_app.title
+            assert tagged_app.sub_title == ""
+
+        unavailable_app = WordleGuruTUI(
+            dict_loader=_fake_loader,
+            release_notes=ReleaseNotes(available=False),
+            app_version_str="dev",
+        )
+        async with unavailable_app.run_test(size=(100, 32)) as pilot:
+            await pilot.pause()
+            assert unavailable_app.sub_title == ""
+            await pilot.press("n")
+            await pilot.pause()
+            assert isinstance(unavailable_app.screen, ReleaseNotesModal)
+            body = unavailable_app.screen.query_one("#release-notes-body", Static)
+            rendered = _render_static(body)
+            assert "dev" in rendered
+            assert UNAVAILABLE_NOTES_MESSAGE in rendered
+            await pilot.press("q")
+            await pilot.pause()
+            assert not isinstance(unavailable_app.screen, ReleaseNotesModal)
+
+    asyncio.run(run())
+
+
+def test_tui_cli_version_flag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(tui_main, "app_version", lambda: "0.8.0.post1.dev1")
+    with pytest.raises(SystemExit) as exc_info:
+        tui_main.main(["--version"])
+    assert exc_info.value.code == 0
+    captured = capsys.readouterr()
+    assert "0.8.0.post1.dev1" in captured.out

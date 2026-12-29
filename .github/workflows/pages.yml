@@ -77,6 +77,14 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
 
+      - name: Generate version and release notes metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_dist="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dist"' EXIT
+          uv build --wheel --out-dir "$tmp_dist"
+
       - name: Build static web app
         shell: bash
         run: >-

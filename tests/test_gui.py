@@ -7,6 +7,11 @@ import pytest
 
 from wordle_guru.gui import main as gui_main
 from wordle_guru.model import LetterState, Word
+from wordle_guru.release_notes import (
+    UNAVAILABLE_NOTES_MESSAGE,
+    ReleaseNotes,
+    load_release_notes,
+)
 
 MOCK_WORDS = [
     Word("pixel", 10),
@@ -438,3 +443,143 @@ def test_gui_long_word_tiles_scale_to_min_and_scroll() -> None:
     assert isinstance(tile, ft.Container)
     assert tile.width == gui_main.MIN_TILE_SIZE
     assert tile.height == gui_main.MIN_TILE_SIZE
+
+
+def _collect_text_values(control: object) -> list[str]:
+    texts: list[str] = []
+    if isinstance(control, ft.Text) and control.value is not None:
+        texts.append(str(control.value))
+    content = getattr(control, "content", None)
+    if content is not None:
+        texts.extend(_collect_text_values(content))
+    controls = getattr(control, "controls", None)
+    if isinstance(controls, list):
+        for child in controls:
+            texts.extend(_collect_text_values(child))
+    title = getattr(control, "title", None)
+    if title is not None:
+        texts.extend(_collect_text_values(title))
+    return texts
+
+
+def test_gui_version_in_work_controls_and_dialog_state_preservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    notes = load_release_notes(
+        {
+            "meta": {"title": "structured release notes"},
+            "relnotes": {
+                "v0.8.0-1": {
+                    "meta": {"released": False},
+                    "notes": {
+                        "features": ["Show bundled release notes in GUI."],
+                        "fixes": ["Fix web version fallback."],
+                    },
+                },
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {"features": ["Responsive layouts."]},
+                },
+            },
+        }
+    )
+
+    shown_dialogs: list[ft.AlertDialog] = []
+    pop_count = 0
+
+    class FakeDialogPage:
+        def show_dialog(self, dialog: ft.AlertDialog) -> None:
+            shown_dialogs.append(dialog)
+
+        def pop_dialog(self) -> None:
+            nonlocal pop_count
+            pop_count += 1
+
+        def run_thread(self, target: Callable[[], object]) -> None:
+            target()
+
+    app = gui_main.WordleGuruApp()
+    app.configure(
+        dict_loader=_fake_loader,
+        release_notes=notes,
+        app_version_str="0.8.0.post1.dev1",
+    )
+    monkeypatch.setattr(app, "_mounted_page", FakeDialogPage)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app.start_dictionary_load()
+    assert app.submit_guess("regen") is True
+    app.guessing_area.next_guess.value = "pix"
+
+    # Wide viewport shows header row with version button and in-work badge
+    app.update_viewport(width=1100, height=800, update_page=False)
+    assert app.header_row.visible is True
+    assert app.version_button.content == "v0.8.0.post1.dev1"
+    assert app.in_work_badge.visible is True
+    assert app.settings_area.expanded_version_button.visible is False
+
+    # Compact viewport hides header row and exposes compact info icon + expanded version
+    app.update_viewport(width=420, height=780, update_page=False)
+    assert app.header_row.visible is False
+    assert app.settings_area.compact_bar.visible is True
+    assert app.settings_area.compact_info_button.icon == ft.Icons.NEW_RELEASES_OUTLINED
+    assert app.settings_area.expanded_version_button.visible is True
+    assert "0.8.0.post1.dev1" in str(app.settings_area.expanded_version_button.content)
+    assert "in-work" in str(app.settings_area.expanded_version_button.content)
+
+    # Opening dialog from compact info button renders version, in-work, and releases
+    assert app.settings_area.compact_info_button.on_click is not None
+    cast("Callable[[Any], Any]", app.settings_area.compact_info_button.on_click)(None)
+    assert len(shown_dialogs) == 1
+    dialog = shown_dialogs[0]
+    assert dialog.scrollable is True
+    joined = "\n".join(_collect_text_values(dialog))
+    assert "0.8.0.post1.dev1" in joined
+    assert "In Work (Unreleased)" in joined
+    assert "Show bundled release notes in GUI." in joined
+    assert "Fix web version fallback." in joined
+    assert "v0.8.0" in joined
+    assert "Responsive layouts." in joined
+
+    # Closing dialog preserves guesses and draft input
+    close_btn = dialog.actions[0]
+    assert isinstance(close_btn, ft.TextButton)
+    assert close_btn.on_click is not None
+    cast("Callable[[Any], Any]", close_btn.on_click)(None)
+    assert pop_count == 1
+    assert len(app.session.entries) == 1
+    assert app.guessing_area.next_guess.value == "pix"
+
+
+def test_gui_tagged_release_omits_in_work_and_unavailable_fallback() -> None:
+    tagged = load_release_notes(
+        {
+            "meta": {},
+            "relnotes": {
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {"features": ["Released feature."]},
+                }
+            },
+        }
+    )
+    app = gui_main.WordleGuruApp()
+    app.configure(
+        dict_loader=_fake_loader,
+        release_notes=tagged,
+        app_version_str="0.8.0",
+    )
+    assert app.in_work_badge.visible is False
+    assert app.version_button.content == "v0.8.0"
+    assert app.settings_area.compact_info_button.icon == ft.Icons.INFO_OUTLINE
+    assert app.settings_area.expanded_version_button.content == "v0.8.0"
+
+    # Unavailable notes still open a readable dialog with the app version
+    app.configure(
+        release_notes=ReleaseNotes(available=False),
+        app_version_str="dev",
+    )
+    dialog = app.open_release_notes()
+    joined = "\n".join(_collect_text_values(dialog))
+    assert "dev" in joined
+    assert UNAVAILABLE_NOTES_MESSAGE in joined
