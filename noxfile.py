@@ -1,5 +1,7 @@
 """Scripting of development related tasks."""
 
+import tempfile
+
 from nox import Session, options
 from nox_uv import session
 
@@ -38,6 +40,8 @@ def build(s: Session) -> None:
 )
 def build_web(s: Session) -> None:
     """Build static Flet web app into build/web."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        s.run("uv", "build", "--wheel", "--out-dir", tmpdir, external=True)
     s.run(
         "flet",
         "build",

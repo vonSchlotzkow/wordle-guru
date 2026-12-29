@@ -8,6 +8,11 @@ from rich.text import Text
 
 from wordle_guru import rich_render
 from wordle_guru.model import LetterState
+from wordle_guru.release_notes import (
+    UNAVAILABLE_NOTES_MESSAGE,
+    ReleaseNotes,
+    load_release_notes,
+)
 from wordle_guru.services import Suggestion
 
 
@@ -89,3 +94,78 @@ def test_rich_render_does_not_import_ui_frameworks() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert {"cyclopts", "textual", "flet"}.isdisjoint(imported)
+
+
+def _render_to_str(renderable: object) -> str:
+    buf = StringIO()
+    Console(file=buf, width=200).print(renderable)
+    return buf.getvalue()
+
+
+def test_render_release_notes_full_with_unreleased_and_released() -> None:
+    notes = load_release_notes(
+        {
+            "meta": {"title": "structured release notes"},
+            "relnotes": {
+                "v0.8.0-1": {
+                    "meta": {"released": False},
+                    "notes": {
+                        "features": ["Show bundled release notes."],
+                        "fixes": ["Fix web version fallback."],
+                    },
+                },
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {"features": ["Responsive layouts."]},
+                },
+                "v0.7.0": {
+                    "meta": {"released": True},
+                    "notes": {"upgrade": ["Optional frontend extras."]},
+                },
+            },
+        }
+    )
+    rendered = _render_to_str(
+        rich_render.render_release_notes("0.8.0.post1.dev1", notes)
+    )
+    assert "wordle-guru 0.8.0.post1.dev1" in rendered
+    assert "in-work" in rendered
+    assert "In Work (Unreleased)" in rendered
+    assert "New Features" in rendered
+    assert "Show bundled release notes." in rendered
+    assert "Bug Fixes" in rendered
+    assert "Fix web version fallback." in rendered
+    assert "v0.8.0" in rendered
+    assert "Responsive layouts." in rendered
+    assert "v0.7.0" in rendered
+    assert "Optional frontend extras." in rendered
+    assert rendered.index("In Work (Unreleased)") < rendered.index("v0.8.0")
+    assert rendered.index("v0.8.0") < rendered.index("v0.7.0")
+
+
+def test_render_release_notes_in_work_only_and_empty() -> None:
+    tagged_notes = load_release_notes(
+        {
+            "meta": {},
+            "relnotes": {
+                "v0.8.0": {
+                    "meta": {"released": True},
+                    "notes": {"features": ["Released feature."]},
+                }
+            },
+        }
+    )
+    rendered = _render_to_str(
+        rich_render.render_release_notes("0.8.0", tagged_notes, in_work_only=True)
+    )
+    assert "wordle-guru 0.8.0" in rendered
+    assert "No unreleased in-work entries." in rendered
+    assert "Released feature." not in rendered
+
+
+def test_render_release_notes_unavailable_fallback() -> None:
+    rendered = _render_to_str(
+        rich_render.render_release_notes("dev", ReleaseNotes(available=False))
+    )
+    assert "wordle-guru dev" in rendered
+    assert UNAVAILABLE_NOTES_MESSAGE in rendered

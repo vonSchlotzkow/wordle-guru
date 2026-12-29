@@ -1,11 +1,13 @@
 """Command Line Interface UI (cli)."""
 
+import json
 import logging
 import sys
 from typing import Annotated
 
 from . import config, services
 from .calculation import WordleMatcher
+from .release_notes import app_version, load_release_notes, to_json_payload
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ except ImportError:
     sys.exit(1)
 
 
-app = cyclopts.App()
+app = cyclopts.App(version=app_version)
 tbd = cyclopts.Group("not implemented yet")
 
 
@@ -131,6 +133,41 @@ def letter_frequency(
     counter = services.calculate_frequencies(wordlist=wordlist)
 
     return services.letter_occurance_probability(counter)
+
+
+@app.command()
+def release_notes(
+    *,
+    in_work: Annotated[
+        bool,
+        cyclopts.Parameter(
+            alias="--unreleased",
+            negative="",
+            help="Show only unreleased (in-work) release-note entries.",
+        ),
+    ] = False,
+    as_json: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name="--json",
+            negative="",
+            help="Emit raw bundled structured release notes as JSON.",
+        ),
+    ] = False,
+) -> None:
+    """Display the current app version, in-work changes, and release notes."""
+    notes = load_release_notes()
+    if as_json:
+        payload = to_json_payload(notes)
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        return
+    app.console.print(
+        rich_render.render_release_notes(
+            app_version(),
+            notes,
+            in_work_only=in_work,
+        )
+    )
 
 
 def cli() -> int:

@@ -3,12 +3,17 @@
 import logging
 import sys
 from collections.abc import Callable
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as package_version
 from typing import Protocol
 
 from wordle_guru import services
 from wordle_guru.model import LetterState, Word
+from wordle_guru.release_notes import (
+    UNAVAILABLE_NOTES_MESSAGE,
+    ReleaseEntry,
+    ReleaseNotes,
+    app_version,
+    load_release_notes,
+)
 from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
 
 logger = logging.getLogger(__name__)
@@ -129,18 +134,148 @@ def _compute_tile_size(
     return max(MIN_TILE_SIZE, min(max_size, fitted))
 
 
-def _app_version() -> str:
-    try:
-        return package_version("wordle-guru")
-    except PackageNotFoundError:
-        return "dev"
-
-
 def _default_dict_loader(lang: str, wordlength: int, *, asciionly: bool) -> list[Word]:
     return services.processed_dictionary(
         lang=lang,
         allowed_length=wordlength,
         asciionly=asciionly,
+    )
+
+
+def _build_entry_controls(
+    entry: ReleaseEntry,
+    *,
+    heading: str,
+    heading_color: str | None = None,
+) -> list[ft.Control]:
+    controls: list[ft.Control] = [
+        ft.Text(
+            value=heading,
+            size=15,
+            weight=ft.FontWeight.BOLD,
+            color=heading_color,
+        )
+    ]
+    for category in entry.categories:
+        controls.append(
+            ft.Text(
+                value=category.label,
+                size=13,
+                weight=ft.FontWeight.W_600,
+            )
+        )
+        controls.extend(
+            ft.Text(
+                value=f"• {item}",
+                size=13,
+                selectable=True,
+            )
+            for item in category.items
+        )
+    return controls
+
+
+def build_release_notes_dialog(
+    version: str,
+    release_notes: ReleaseNotes,
+    on_close: Callable[[object], object],
+) -> ft.AlertDialog:
+    """Build a scrollable dialog showing app version, in-work, and release notes."""
+    title_controls: list[ft.Control] = [
+        ft.Text(
+            value=f"wordle-guru v{version}",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+        )
+    ]
+    if release_notes.has_unreleased:
+        title_controls.append(
+            ft.Container(
+                content=ft.Text(
+                    value="in-work",
+                    size=11,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.BLACK,
+                ),
+                bgcolor=ft.Colors.AMBER_400,
+                border_radius=10,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+            )
+        )
+
+    body_controls: list[ft.Control] = [
+        ft.Text(
+            value=f"Version: {version}",
+            size=13,
+            color=ft.Colors.GREY_400,
+            selectable=True,
+        )
+    ]
+
+    if not release_notes.available:
+        body_controls.append(
+            ft.Text(
+                value=UNAVAILABLE_NOTES_MESSAGE,
+                size=13,
+                color=ft.Colors.GREY_400,
+            )
+        )
+    else:
+        for entry in release_notes.unreleased:
+            in_work_section = ft.Container(
+                content=ft.Column(
+                    spacing=6,
+                    tight=True,
+                    controls=_build_entry_controls(
+                        entry,
+                        heading="In Work (Unreleased)",
+                        heading_color=ft.Colors.AMBER_400,
+                    ),
+                ),
+                border=ft.Border.all(1, ft.Colors.AMBER_700),
+                border_radius=8,
+                padding=10,
+            )
+            body_controls.append(in_work_section)
+
+        for idx, entry in enumerate(release_notes.released):
+            if idx > 0 or release_notes.has_unreleased:
+                body_controls.append(ft.Divider(height=1))
+            body_controls.extend(
+                _build_entry_controls(
+                    entry,
+                    heading=entry.version,
+                )
+            )
+
+        if not release_notes.unreleased and not release_notes.released:
+            body_controls.append(
+                ft.Text(
+                    value="No release notes available.",
+                    size=13,
+                    color=ft.Colors.GREY_400,
+                )
+            )
+
+    return ft.AlertDialog(
+        title=ft.Row(
+            controls=title_controls,
+            spacing=8,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        content=ft.Container(
+            width=520,
+            content=ft.Column(
+                spacing=10,
+                tight=True,
+                controls=body_controls,
+            ),
+        ),
+        scrollable=True,
+        actions=[
+            ft.TextButton(content="Close", on_click=on_close),
+        ],
     )
 
 
@@ -236,6 +371,12 @@ class SettingsArea(ft.Container):
         self.reset_button = ft.OutlinedButton(
             content="Reset", icon=ft.Icons.RESTART_ALT
         )
+        self.expanded_version_button = ft.TextButton(
+            content="vdev",
+            icon=ft.Icons.INFO_OUTLINE,
+            tooltip="Show release notes",
+            visible=False,
+        )
         self.controls_panel = ft.Container(
             content=ft.Row(
                 wrap=True,
@@ -249,6 +390,7 @@ class SettingsArea(ft.Container):
                     self.action_divider,
                     self.undo_button,
                     self.reset_button,
+                    self.expanded_version_button,
                 ],
             )
         )
@@ -276,6 +418,11 @@ class SettingsArea(ft.Container):
             tooltip="Reset guesses",
             icon_size=20,
         )
+        self.compact_info_button = ft.IconButton(
+            icon=ft.Icons.INFO_OUTLINE,
+            tooltip="Version & release notes",
+            icon_size=20,
+        )
         self.settings_toggle_button = ft.IconButton(
             icon=ft.Icons.TUNE,
             tooltip="Toggle settings",
@@ -291,6 +438,7 @@ class SettingsArea(ft.Container):
                 self.summary_text,
                 self.compact_undo_button,
                 self.compact_reset_button,
+                self.compact_info_button,
                 self.settings_toggle_button,
             ],
         )
@@ -311,12 +459,32 @@ class SettingsArea(ft.Container):
         """Refresh the compact settings summary label."""
         self.summary_text.value = self._format_summary(session)
 
+    def update_version_controls(self, version: str, *, has_unreleased: bool) -> None:
+        """Update compact info icon and expanded-settings version control."""
+        icon = (
+            ft.Icons.NEW_RELEASES_OUTLINED if has_unreleased else ft.Icons.INFO_OUTLINE
+        )
+        self.compact_info_button.icon = icon
+        self.compact_info_button.icon_color = (
+            ft.Colors.AMBER_400 if has_unreleased else None
+        )
+        self.compact_info_button.tooltip = (
+            f"v{version} (in-work) — Release notes"
+            if has_unreleased
+            else f"v{version} — Release notes"
+        )
+        self.expanded_version_button.icon = icon
+        self.expanded_version_button.content = (
+            f"v{version} · in-work" if has_unreleased else f"v{version}"
+        )
+
     def set_mode(self, *, is_compact: bool, expanded: bool) -> None:
         """Switch between full toolbar and compact collapsible header."""
         self.compact_bar.visible = is_compact
         self.action_divider.visible = not is_compact
         self.undo_button.visible = not is_compact
         self.reset_button.visible = not is_compact
+        self.expanded_version_button.visible = is_compact
         self.controls_panel.visible = (not is_compact) or expanded
 
 
@@ -432,6 +600,9 @@ class WordleGuruApp(ft.Container):
         self.session = AssistSession(limit=DEFAULT_SUGGESTION_LIMIT)
         self._dict_loader: DictLoader = _default_dict_loader
         self._async_dict_loader: AsyncDictLoader = _default_async_dict_loader
+        self._app_version = app_version()
+        self._release_notes = load_release_notes()
+        self._active_dialog: ft.AlertDialog | None = None
         self._load_request_id = 0
         self._loading = False
         self._error_message = ""
@@ -447,6 +618,34 @@ class WordleGuruApp(ft.Container):
             value="Wordle Guru - Assist Mode",
             size=20,
             weight=ft.FontWeight.BOLD,
+            expand=True,
+        )
+        self.in_work_badge = ft.Container(
+            content=ft.Text(
+                value="in-work",
+                size=11,
+                weight=ft.FontWeight.BOLD,
+                color=ft.Colors.BLACK,
+            ),
+            bgcolor=ft.Colors.AMBER_400,
+            border_radius=10,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+            tooltip="Includes unreleased in-work changes",
+            visible=False,
+        )
+        self.version_button = ft.TextButton(
+            content=f"v{self._app_version}",
+            icon=ft.Icons.INFO_OUTLINE,
+            tooltip="Show release notes",
+        )
+        self.header_row = ft.Row(
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+            controls=[
+                self.title_text,
+                self.in_work_badge,
+                self.version_button,
+            ],
         )
         self.header_divider = ft.Divider(height=1)
         self.main_vdivider = ft.VerticalDivider(width=1)
@@ -459,7 +658,7 @@ class WordleGuruApp(ft.Container):
             expand=True,
             spacing=12,
             controls=[
-                self.title_text,
+                self.header_row,
                 self.settings_area,
                 self.header_divider,
                 self.body_container,
@@ -467,6 +666,7 @@ class WordleGuruApp(ft.Container):
         )
 
         self._wire_events()
+        self._sync_version_controls()
 
         self.padding = 16
         self.expand = True
@@ -480,21 +680,71 @@ class WordleGuruApp(ft.Container):
         session: AssistSession | None = None,
         dict_loader: DictLoader | None = None,
         async_dict_loader: AsyncDictLoader | None = None,
+        release_notes: ReleaseNotes | None = None,
+        app_version_str: str | None = None,
     ) -> None:
-        """Inject a custom session or dictionary loader (useful for tests)."""
+        """Inject custom session, loaders, version, or release notes (for tests)."""
         if session is not None:
             self.session = session
         if dict_loader is not None:
             self._dict_loader = dict_loader
         if async_dict_loader is not None:
             self._async_dict_loader = async_dict_loader
+        if release_notes is not None:
+            self._release_notes = release_notes
+        if app_version_str is not None:
+            self._app_version = app_version_str
         self.settings_area.lang_dropdown.value = self.session.lang
         self.settings_area.ascii_checkbox.value = self.session.asciionly
         self.settings_area.length_slider.value = self.session.wordlength
         self.settings_area.length_label.value = f"Length: {self.session.wordlength}"
+        self._sync_version_controls()
         self.refresh_ui(update_page=False)
 
+    def _sync_version_controls(self) -> None:
+        has_unreleased = self._release_notes.has_unreleased
+        self.in_work_badge.visible = has_unreleased
+        self.version_button.content = f"v{self._app_version}"
+        self.version_button.icon = (
+            ft.Icons.NEW_RELEASES_OUTLINED if has_unreleased else ft.Icons.INFO_OUTLINE
+        )
+        self.settings_area.update_version_controls(
+            self._app_version,
+            has_unreleased=has_unreleased,
+        )
+
+    def open_release_notes(self) -> ft.AlertDialog:
+        """Open the scrollable release-notes dialog."""
+        dialog = build_release_notes_dialog(
+            self._app_version,
+            self._release_notes,
+            on_close=lambda _e: self.close_release_notes(),
+        )
+        dialog.open = True
+        self._active_dialog = dialog
+        page = self._mounted_page()
+        if page is not None:
+            page.show_dialog(dialog)
+        return dialog
+
+    def close_release_notes(self) -> None:
+        """Close the currently open release-notes dialog."""
+        if self._active_dialog is not None:
+            self._active_dialog.open = False
+        self._active_dialog = None
+        page = self._mounted_page()
+        if page is not None:
+            page.pop_dialog()
+
     def _wire_events(self) -> None:
+        self.version_button.on_click = lambda _e: self.open_release_notes()
+        self.in_work_badge.on_click = lambda _e: self.open_release_notes()
+        self.settings_area.compact_info_button.on_click = (
+            lambda _e: self.open_release_notes()
+        )
+        self.settings_area.expanded_version_button.on_click = (
+            lambda _e: self.open_release_notes()
+        )
         self.settings_area.lang_dropdown.on_select = self._handle_lang_change
         self.settings_area.ascii_checkbox.on_change = self._handle_ascii_change
         self.settings_area.length_slider.on_change = self._handle_length_preview
@@ -593,6 +843,7 @@ class WordleGuruApp(ft.Container):
 
         self.padding = 8 if is_compact else 16
         self.root_column.spacing = 6 if is_compact else 12
+        self.header_row.visible = not is_compact
         self.title_text.visible = not is_compact
         self.settings_area.set_mode(
             is_compact=is_compact,
@@ -902,7 +1153,7 @@ class WordleGuruApp(ft.Container):
 
 def main(page: ft.Page) -> None:
     """Configure the Flet page and mount ``WordleGuruApp``."""
-    page.title = f"wordle-guru {_app_version()} (Assist)"
+    page.title = f"wordle-guru {app_version()} (Assist)"
     app = WordleGuruApp()
     page.add(
         ft.SafeArea(

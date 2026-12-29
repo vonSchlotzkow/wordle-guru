@@ -5,12 +5,11 @@ import logging
 import os
 import sys
 from collections.abc import Sequence
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as package_version
 from typing import Protocol
 
 from wordle_guru import services
 from wordle_guru.model import LetterState, Word
+from wordle_guru.release_notes import ReleaseNotes, app_version, load_release_notes
 from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
 
 logger = logging.getLogger(__name__)
@@ -19,7 +18,13 @@ try:
     from textual import events, work
     from textual.app import App, ComposeResult
     from textual.binding import Binding
-    from textual.containers import Horizontal, ScrollableContainer, Vertical
+    from textual.containers import (
+        Horizontal,
+        ScrollableContainer,
+        Vertical,
+        VerticalScroll,
+    )
+    from textual.screen import ModalScreen
     from textual.widgets import (
         Button,
         Checkbox,
@@ -60,13 +65,6 @@ _STATE_CLASS: dict[LetterState, str] = {
 
 NARROW_WIDTH = 80
 SHORT_HEIGHT = 28
-
-
-def _app_version() -> str:
-    try:
-        return package_version("wordle-guru")
-    except PackageNotFoundError:
-        return "dev"
 
 
 def _default_dict_loader(lang: str, wordlength: int, *, asciionly: bool) -> list[Word]:
@@ -118,10 +116,69 @@ class RemoveGuessButton(Button):
         self.row_index = row_index
 
 
+class ReleaseNotesModal(ModalScreen[None]):
+    """Scrollable modal screen displaying version, in-work, and release notes."""
+
+    DEFAULT_CSS = """
+    ReleaseNotesModal {
+        align: center middle;
+    }
+    #release-notes-dialog {
+        width: 90%;
+        max-width: 96;
+        height: 85%;
+        padding: 1 2;
+        background: $surface;
+        border: thick $primary;
+    }
+    #release-notes-scroll {
+        height: 1fr;
+        margin-bottom: 1;
+    }
+    #release-notes-actions {
+        height: auto;
+        align: right middle;
+    }
+    """
+
+    BINDINGS = (
+        Binding("escape", "dismiss_modal", "Close"),
+        Binding("q", "dismiss_modal", "Close"),
+    )
+
+    def __init__(self, version: str, release_notes: ReleaseNotes) -> None:
+        """Initialize the release-notes modal with version and loaded notes."""
+        super().__init__()
+        self._version = version
+        self._release_notes = release_notes
+
+    def compose(self) -> ComposeResult:
+        """Build the scrollable release-notes modal layout."""
+        with Vertical(id="release-notes-dialog"):
+            with VerticalScroll(id="release-notes-scroll"):
+                yield Static(
+                    rich_render.render_release_notes(
+                        self._version, self._release_notes
+                    ),
+                    id="release-notes-body",
+                )
+            with Horizontal(id="release-notes-actions"):
+                yield Button("Close", id="close-release-notes", variant="primary")
+
+    def action_dismiss_modal(self) -> None:
+        """Dismiss the release-notes modal."""
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Close the modal when its Close button is activated."""
+        if event.button.id == "close-release-notes":
+            self.dismiss(None)
+
+
 class WordleGuruTUI(App[None]):
     """Full-screen Textual Assist-mode UI for Wordle Guru."""
 
-    TITLE = f"wordle-guru {_app_version()} (Assist)"
+    TITLE = "wordle-guru (Assist)"
     CSS = """
     #compact-settings-bar {
         display: none;
@@ -320,6 +377,7 @@ class WordleGuruTUI(App[None]):
         Binding("u", "undo_guess", "Undo"),
         Binding("r", "reset_guesses", "Reset"),
         Binding("c", "toggle_settings", "Settings"),
+        Binding("n", "show_release_notes", "Notes"),
         Binding("q", "quit", "Quit"),
     )
 
@@ -328,11 +386,21 @@ class WordleGuruTUI(App[None]):
         *,
         session: AssistSession | None = None,
         dict_loader: DictLoader | None = None,
+        release_notes: ReleaseNotes | None = None,
+        app_version_str: str | None = None,
     ) -> None:
-        """Initialize the TUI with an optional session and dictionary loader."""
+        """Initialize the TUI with optional session, loader, and release notes."""
         super().__init__()
         self.session = session or AssistSession(limit=DEFAULT_SUGGESTION_LIMIT)
         self._dict_loader: DictLoader = dict_loader or _default_dict_loader
+        self._app_version = (
+            app_version_str if app_version_str is not None else app_version()
+        )
+        self._release_notes = (
+            release_notes if release_notes is not None else load_release_notes()
+        )
+        self.title = f"wordle-guru {self._app_version} (Assist)"
+        self.sub_title = "in-work" if self._release_notes.has_unreleased else ""
         self._load_request_id = 0
         self._loading = False
         self._error_message = ""
@@ -560,6 +628,10 @@ class WordleGuruTUI(App[None]):
             self._settings_expanded, "expanded"
         )
 
+    def action_show_release_notes(self) -> None:
+        """Open the scrollable release-notes modal screen."""
+        self.push_screen(ReleaseNotesModal(self._app_version, self._release_notes))
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle Enter in the next-guess input."""
         if event.input.id == "guess-input":
@@ -635,6 +707,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="wordle-guru-tui",
         description="Interactive Assist-mode Textual TUI for Wordle Guru.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {app_version()}",
     )
     parser.parse_args(argv)
     _clear_stale_terminal_size_env()

@@ -2,10 +2,16 @@
 
 from collections.abc import Sequence
 
+from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
 from wordle_guru.model import LetterState
+from wordle_guru.release_notes import (
+    UNAVAILABLE_NOTES_MESSAGE,
+    ReleaseEntry,
+    ReleaseNotes,
+)
 from wordle_guru.services import Suggestion
 
 TILE_COLORS: dict[LetterState, tuple[str, str]] = {
@@ -83,3 +89,72 @@ def build_suggestions_table(
             suggestion.word,
         )
     return table
+
+
+def _append_entry_renderables(
+    parts: list[RenderableType],
+    entry: ReleaseEntry,
+    *,
+    heading: str,
+    heading_style: str,
+) -> None:
+    parts.append(Text(""))
+    parts.append(Text(heading, style=heading_style))
+    for category in entry.categories:
+        parts.append(Text(f"  {category.label}", style="bold"))
+        parts.extend(Text(f"    - {item}") for item in category.items)
+
+
+def render_release_notes(
+    version: str,
+    release_notes: ReleaseNotes,
+    *,
+    in_work_only: bool = False,
+) -> Group:
+    """Build a Rich renderable for app version, in-work entries, and release notes."""
+    header = Text.assemble(("wordle-guru ", "bold"), (version, "bold cyan"))
+    if release_notes.has_unreleased:
+        header.append("  ")
+        header.append("in-work", style="bold yellow")
+    parts: list[RenderableType] = [header]
+
+    if not release_notes.available:
+        parts.append(Text(""))
+        parts.append(Text(UNAVAILABLE_NOTES_MESSAGE, style="dim"))
+        return Group(*parts)
+
+    if in_work_only:
+        if not release_notes.has_unreleased:
+            parts.append(Text(""))
+            parts.append(Text("No unreleased in-work entries.", style="dim"))
+            return Group(*parts)
+        for entry in release_notes.unreleased:
+            _append_entry_renderables(
+                parts,
+                entry,
+                heading="In Work (Unreleased)",
+                heading_style="bold yellow",
+            )
+        return Group(*parts)
+
+    for entry in release_notes.unreleased:
+        _append_entry_renderables(
+            parts,
+            entry,
+            heading="In Work (Unreleased)",
+            heading_style="bold yellow",
+        )
+
+    for entry in release_notes.released:
+        _append_entry_renderables(
+            parts,
+            entry,
+            heading=entry.version,
+            heading_style="bold green",
+        )
+
+    if not release_notes.unreleased and not release_notes.released:
+        parts.append(Text(""))
+        parts.append(Text("No release notes available.", style="dim"))
+
+    return Group(*parts)
