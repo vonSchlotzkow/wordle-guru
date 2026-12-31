@@ -608,6 +608,9 @@ def test_gui_desktop_telemetry_events_omit_words_and_tile_clicks() -> None:
     app.configure(dict_loader=_fake_loader, telemetry=client)
     app.did_mount()
 
+    assert "Telemetry: on (posthog)" in (app.suggestions_area.status_text.value or "")
+    assert "Telemetry: on" in (app.settings_area.compact_status_text.value or "")
+
     assert app.submit_guess("regen") is True
     # Tile cycling must NOT emit telemetry
     app.toggle_tile(0, 3)
@@ -712,3 +715,52 @@ def test_gui_web_telemetry_uses_run_task_and_handles_load_failure(
     )
     assert failed["properties"]["frontend"] == "gui_web"
     assert failed["properties"]["error_type"] == "RuntimeError"
+
+
+@pytest.mark.parametrize(
+    ("config", "env", "expected_wide", "expected_compact"),
+    [
+        (
+            TelemetryConfig(),
+            {},
+            "Telemetry: not configured",
+            "Telemetry: unconfigured",
+        ),
+        (
+            TelemetryConfig(
+                posthog=ProviderConfig("https://us.i.posthog.com", "phc_gui")
+            ),
+            {},
+            "Telemetry: on (posthog)",
+            "Telemetry: on",
+        ),
+        (
+            TelemetryConfig(
+                posthog=ProviderConfig("https://us.i.posthog.com", "phc_gui")
+            ),
+            {"DO_NOT_TRACK": "1"},
+            "Telemetry: off (opted out)",
+            "Telemetry: opted out",
+        ),
+    ],
+)
+def test_gui_status_distinguishes_telemetry_states_in_wide_and_compact(
+    config: TelemetryConfig,
+    env: dict[str, str],
+    expected_wide: str,
+    expected_compact: str,
+) -> None:
+    client = TelemetryClient(
+        frontend="gui_desktop",
+        mode="background",
+        config=config,
+        sync_sender=lambda _spec, _timeout: None,
+        environ=env,
+    )
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader, telemetry=client)
+    app.did_mount()
+
+    assert expected_wide in (app.suggestions_area.status_text.value or "")
+    assert expected_compact in (app.settings_area.compact_status_text.value or "")
+    app.will_unmount()

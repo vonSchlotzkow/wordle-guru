@@ -59,6 +59,21 @@ The system SHALL emit only non-sensitive metadata properties (never user-typed w
 - **WHEN** running in a browser/WASM environment where `navigator.doNotTrack` indicates opt-out (`"1"` or `"yes"`) or `navigator.globalPrivacyControl` is truthy
 - **THEN** telemetry is disabled for the session, no network requests are sent, and no persistent identifier is written to `localStorage`
 
+### Requirement: Three-state telemetry status reporting
+The system SHALL expose a side-effect-free telemetry status representation that explicitly distinguishes between **not configured**, **configured and enabled**, and **configured but opted out**, without triggering network requests, worker threads, or identity persistence.
+
+#### Scenario: Status when no telemetry provider is configured
+- **WHEN** status is queried on a build with no valid telemetry provider configured
+- **THEN** the reported status clearly indicates that telemetry is not configured (for both full and compact formats) without touching persistent storage
+
+#### Scenario: Status when telemetry is configured and active
+- **WHEN** status is queried on a build with one or more valid providers configured and no runtime opt-out active
+- **THEN** the reported status indicates telemetry is enabled and lists active provider names in full format (and a concise enabled label in compact format)
+
+#### Scenario: Status when telemetry is configured but opted out
+- **WHEN** status is queried on a build with one or more valid providers configured while a runtime opt-out signal (`DO_NOT_TRACK`, `WORDLE_GURU_TELEMETRY`, or browser DNT/GPC) is active
+- **THEN** the reported status explicitly indicates that telemetry is configured but opted out (distinct from not configured in both full and compact formats) without creating persistent identity storage
+
 ### Requirement: Non-blocking and fail-silent cross-runtime delivery
 The system SHALL deliver telemetry using native or browser/WASM HTTP transports appropriate to the runtime without blocking user workflows or propagating network, timeout, CORS, or serialization errors to the user.
 
@@ -71,11 +86,15 @@ The system SHALL deliver telemetry using native or browser/WASM HTTP transports 
 - **THEN** native runtimes use non-blocking HTTP requests with bounded timeouts and browser/WASM runtimes dispatch asynchronously via the browser fetch transport without spawning OS threads
 
 ### Requirement: CLI command usage instrumentation
-The CLI (`wordle-guru`) SHALL emit a single metadata-only `cli_command_executed` event upon command execution and bound any shutdown flush so short-lived CLI commands remain responsive.
+The CLI (`wordle-guru`) SHALL emit a single metadata-only `cli_command_executed` event upon command execution, report three-state telemetry status in `suggest` status output, and bound any shutdown flush so short-lived CLI commands remain responsive.
 
 #### Scenario: Invoking suggest or wordlist CLI commands
 - **WHEN** a user runs `wordle-guru suggest`, `word_list`, `is_in_wordlist`, `letter_frequency`, or `release_notes` with telemetry enabled and not opted out
 - **THEN** a single `cli_command_executed` event is emitted with `frontend="cli"`, the command name, relevant metadata (`lang`, `wordlength`, `asciionly`, `guess_count`, `matching_count`, `top_x_set`, `in_work`, `as_json`, `success`), and zero user-typed word or guess values
+
+#### Scenario: CLI suggest status log distinguishes telemetry states
+- **WHEN** a user runs `wordle-guru suggest`
+- **THEN** the console status log includes the three-state telemetry status distinguishing not configured, configured/enabled (with active provider names), and configured but opted out
 
 #### Scenario: Short-lived CLI exits promptly even when endpoint is slow
 - **WHEN** a CLI command finishes while a telemetry endpoint is slow or unreachable

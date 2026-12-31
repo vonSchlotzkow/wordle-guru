@@ -406,3 +406,43 @@ def test_emscripten_async_dispatch_uses_pyfetch_without_threads(
         "https://ph.example/i/v0/e/",
     ]
     assert "User-Agent" not in calls[0]["headers"]
+
+
+def test_status_label_reflects_disabled_enabled_and_opted_out_states(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    id_file = tmp_path / "wordle-guru" / "telemetry_id"
+    monkeypatch.setattr(telemetry, "get_native_id_path", lambda: id_file)
+
+    unconfigured = telemetry.TelemetryClient(
+        frontend="tui",
+        config=telemetry.TelemetryConfig(),
+        environ={},
+    )
+    assert unconfigured.status_label() == "Telemetry: not configured"
+    assert unconfigured.status_label(compact=True) == "Telemetry: unconfigured"
+
+    dual_cfg = telemetry.TelemetryConfig(
+        openpanel=telemetry.ProviderConfig("https://op.example", "op-1"),
+        posthog=telemetry.ProviderConfig("https://ph.example", "phc_1"),
+    )
+    enabled = telemetry.TelemetryClient(
+        frontend="gui_web",
+        config=dual_cfg,
+        environ={},
+    )
+    assert enabled.status_label() == "Telemetry: on (openpanel, posthog)"
+    assert enabled.status_label(compact=True) == "Telemetry: on"
+
+    opted_out = telemetry.TelemetryClient(
+        frontend="gui_desktop",
+        config=dual_cfg,
+        environ={"DO_NOT_TRACK": "1"},
+    )
+    assert opted_out.status_label() == "Telemetry: off (opted out)"
+    assert opted_out.status_label(compact=True) == "Telemetry: opted out"
+
+    # Querying status must remain side-effect-free and never create ID storage.
+    assert not id_file.exists()

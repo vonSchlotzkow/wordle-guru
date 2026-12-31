@@ -12,16 +12,17 @@
 - Wire GitHub Pages deployment workflow (`.github/workflows/pages.yml`) to inject telemetry URL/token settings and deploy channel metadata for release (`/`) and pre-release (`/next`) builds while leaving pull-request previews (`/pr/<N>`) unconfigured by default.
 - Enforce a metadata-only, privacy-first telemetry model: persist an anonymous UUIDv4 distinct ID locally (native user data directory or browser `localStorage`) with automatic fallback to an ephemeral per-session UUID, never emit user-typed guesses/words or PII, and honor runtime opt-out signals (`DO_NOT_TRACK`, `WORDLE_GURU_TELEMETRY`, and browser DNT/GPC on web).
 - Instrument the CLI (`wordle-guru`), Textual TUI (`wordle-guru-tui`), and Flet GUI (`wordle-guru-gui` desktop and static web) with non-blocking, fail-silent lifecycle and interaction events.
+- Surface a side-effect-free telemetry status indicator across the GUI, TUI, and CLI status output that clearly distinguishes **not configured**, **configured (enabled)**, and **configured but opted out**.
 
 ## Capabilities
 
 ### New Capabilities
-- `usage-telemetry`: Provider-agnostic, metadata-only usage monitoring supporting OpenPanel and/or PostHog (cloud and self-hosted), persisted anonymous identity with ephemeral fallback, runtime opt-out honoring, fault-tolerant native/WASM HTTP dispatch, and CLI command instrumentation.
+- `usage-telemetry`: Provider-agnostic, metadata-only usage monitoring supporting OpenPanel and/or PostHog (cloud and self-hosted), persisted anonymous identity with ephemeral fallback, runtime opt-out honoring, three-state telemetry status reporting (not configured, configured/enabled, or configured but opted out), fault-tolerant native/WASM HTTP dispatch, and CLI command instrumentation.
 
 ### Modified Capabilities
 - `packaging`: Add build-time telemetry configuration injection via a Hatchling build hook (without storing credentials in source control or `sdist` and without adding runtime dependencies) and wire release/pre-release channel injection in the GitHub Pages deployment workflow.
-- `flet-gui`: Emit non-blocking, metadata-only usage telemetry events across desktop and static web/Pyodide Flet GUI interactions without blocking rendering or failing on network errors.
-- `textual-tui`: Emit non-blocking, metadata-only usage telemetry events across Textual TUI lifecycle and Assist-mode interactions without blocking terminal responsiveness or failing on network errors.
+- `flet-gui`: Emit non-blocking, metadata-only usage telemetry events across desktop and static web/Pyodide Flet GUI interactions without blocking rendering or failing on network errors, and display three-state telemetry status in wide and compact status bars.
+- `textual-tui`: Emit non-blocking, metadata-only usage telemetry events across Textual TUI lifecycle and Assist-mode interactions without blocking terminal responsiveness or failing on network errors, and display three-state telemetry status in the status bar.
 
 ## Impact
 

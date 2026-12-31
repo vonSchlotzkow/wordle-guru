@@ -95,6 +95,16 @@ See `proposal.md` for motivation and `specs/` for behavioral contracts.
 - In `.github/workflows/pages.yml`, pass build-time telemetry environment variables to the `Generate version and release notes metadata` (`uv build --wheel`) step **only** when `steps.channel.outputs.name` is `release` or `prerelease` (reading from repository `vars.*` / `secrets.*`, e.g., `WORDLE_GURU_OPENPANEL_URL`, `WORDLE_GURU_OPENPANEL_TOKEN`, `WORDLE_GURU_POSTHOG_URL`, `WORDLE_GURU_POSTHOG_TOKEN`, plus `WORDLE_GURU_DEPLOY_CHANNEL=${{ steps.channel.outputs.name }}`).
 - Pull request previews (`pr-<N>`) leave telemetry env vars unset by default so preview testing does not pollute production analytics and fork PRs continue working without secrets.
 
+### 7. Three-State Telemetry Status Display
+- **Decision**: Expose `TelemetryConfig.provider_names` and a side-effect-free `TelemetryClient.status_label(*, compact: bool = False) -> str` helper so every frontend reports three mutually distinct states without creating ID storage, threads, or network requests:
+  - **Not configured**: `"Telemetry: not configured"` (compact: `"Telemetry: unconfigured"`)
+  - **Configured & enabled**: `"Telemetry: on (<providers>)"` (compact: `"Telemetry: on"`)
+  - **Configured but opted out**: `"Telemetry: off (opted out)"` (compact: `"Telemetry: opted out"`)
+- **Frontend placement**:
+  - Flet GUI appends `status_label()` to `suggestions_area.status_text` and `status_label(compact=True)` to `settings_area.compact_status_text`.
+  - Textual TUI appends `status_label()` to `#status-bar`.
+  - CLI includes `status_label()` in `suggest`'s console status log.
+
 ## Risks / Trade-offs
 
 - **[Public visibility of build-injected tokens]** → Wheels and static `app.zip` bundles can be unpacked by end users. Mitigation: document clearly that only public write-only ingestion tokens (OpenPanel write-only `client-id`, PostHog `phc_` project token) must be used—never server secrets or personal API keys.

@@ -555,7 +555,9 @@ def test_tui_telemetry_dictionary_error_and_broken_sender_resilience() -> None:
             await pilot.pause()
             await pilot.pause()
             status = app.query_one("#status-bar", Static)
-            assert "Dictionary error: offline" in str(status.render())
+            rendered = str(status.render())
+            assert "Dictionary error: offline" in rendered
+            assert "Telemetry: on (openpanel)" in rendered
 
     asyncio.run(run())
     client.flush(timeout=1.0)
@@ -567,3 +569,47 @@ def test_tui_telemetry_dictionary_error_and_broken_sender_resilience() -> None:
     ]
     assert len(failed_events) == 1
     assert failed_events[0]["properties"]["error_type"] == "ConnectionError"
+
+
+@pytest.mark.parametrize(
+    ("config", "env", "expected_status"),
+    [
+        (TelemetryConfig(), {}, "Telemetry: not configured"),
+        (
+            TelemetryConfig(
+                openpanel=ProviderConfig("https://api.openpanel.dev", "op_tui")
+            ),
+            {},
+            "Telemetry: on (openpanel)",
+        ),
+        (
+            TelemetryConfig(
+                openpanel=ProviderConfig("https://api.openpanel.dev", "op_tui")
+            ),
+            {"DO_NOT_TRACK": "1"},
+            "Telemetry: off (opted out)",
+        ),
+    ],
+)
+def test_tui_status_bar_distinguishes_telemetry_states(
+    config: TelemetryConfig,
+    env: dict[str, str],
+    expected_status: str,
+) -> None:
+    client = TelemetryClient(
+        frontend="tui",
+        mode="background",
+        config=config,
+        sync_sender=lambda _spec, _timeout: None,
+        environ=env,
+    )
+
+    async def run() -> None:
+        app = WordleGuruTUI(dict_loader=_fake_loader, telemetry=client)
+        async with app.run_test(size=(120, 35)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            status = app.query_one("#status-bar", Static)
+            assert expected_status in str(status.render())
+
+    asyncio.run(run())
