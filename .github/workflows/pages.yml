@@ -77,13 +77,18 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
 
+      - name: Sync web build environment
+        shell: bash
+        run: uv sync --extra gui --group build
+
       - name: Generate version, release notes, and telemetry metadata
+        id: telemetry
         shell: bash
         env:
           CHANNEL: ${{ steps.channel.outputs.name }}
-          CI_OPENPANEL_URL: ${{ vars.WORDLE_GURU_OPENPANEL_URL }}
+          CI_OPENPANEL_URL: ${{ vars.WORDLE_GURU_OPENPANEL_URL || secrets.WORDLE_GURU_OPENPANEL_URL }}
           CI_OPENPANEL_TOKEN: ${{ secrets.WORDLE_GURU_OPENPANEL_TOKEN || vars.WORDLE_GURU_OPENPANEL_TOKEN }}
-          CI_POSTHOG_URL: ${{ vars.WORDLE_GURU_POSTHOG_URL }}
+          CI_POSTHOG_URL: ${{ vars.WORDLE_GURU_POSTHOG_URL || secrets.WORDLE_GURU_POSTHOG_URL }}
           CI_POSTHOG_TOKEN: ${{ secrets.WORDLE_GURU_POSTHOG_TOKEN || vars.WORDLE_GURU_POSTHOG_TOKEN }}
         run: |
           set -euo pipefail
@@ -97,14 +102,43 @@ jobs:
           tmp_dist="$(mktemp -d)"
           trap 'rm -rf "$tmp_dist"' EXIT
           uv build --wheel --out-dir "$tmp_dist"
+          providers="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("src/wordle_guru/resources/telemetry_config.json")
+          if not path.exists():
+              print("none")
+          else:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              names = [k for k in ("openpanel", "posthog") if k in data]
+              print(", ".join(names) if names else "none")
+          PY
+          )"
+          echo "providers=${providers}" >> "${GITHUB_OUTPUT}"
+          echo "Telemetry providers injected for channel=${CHANNEL}: ${providers}"
 
       - name: Build static web app
         shell: bash
-        run: >-
-          uv run --extra gui --group build
-          flet build web --yes --verbose
-          --base-url "${{ steps.channel.outputs.base_url }}"
-          --route-url-strategy hash
+        env:
+          EXPECTED_PROVIDERS: ${{ steps.telemetry.outputs.providers }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync --extra gui --group build \
+            flet build web --yes --verbose \
+            --base-url "${{ steps.channel.outputs.base_url }}" \
+            --route-url-strategy hash
+          python3 - <<'PY'
+          import os, sys, zipfile
+          from pathlib import Path
+          expected = os.environ.get("EXPECTED_PROVIDERS", "none")
+          app_zip = Path("build/web/assets/app/app.zip")
+          with zipfile.ZipFile(app_zip) as zf:
+              bundled = "wordle_guru/resources/telemetry_config.json" in zf.namelist()
+          print(f"telemetry_config.json in {app_zip}: {bundled} (expected providers: {expected})")
+          if expected != "none" and not bundled:
+              print("ERROR: telemetry_config.json was expected in app.zip but missing!", file=sys.stderr)
+              sys.exit(1)
+          PY
 
       - name: Publish to gh-pages branch
         shell: bash
@@ -181,12 +215,14 @@ jobs:
           CHANNEL: ${{ steps.channel.outputs.name }}
           PAGE_URL: ${{ steps.channel.outputs.page_url }}
           COMMIT_REF: ${{ steps.channel.outputs.commit_ref }}
+          TELEMETRY_PROVIDERS: ${{ steps.telemetry.outputs.providers }}
         run: |
           {
             echo "### GitHub Pages Deployment"
             echo ""
             echo "- **Channel:** \`${CHANNEL}\`"
             echo "- **Source:** \`${COMMIT_REF}\`"
+            echo "- **Telemetry:** \`${TELEMETRY_PROVIDERS}\`"
             echo "- **Preview URL:** ${PAGE_URL}"
           } >> "${GITHUB_STEP_SUMMARY}"
 

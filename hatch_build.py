@@ -96,6 +96,7 @@ def sync_telemetry_config_file(
     target_name: str,
     build_data: dict[str, Any],
     environ: Mapping[str, str] | None = None,
+    version: str = "standard",
 ) -> Path | None:
     """Write or clean the gitignored telemetry config resource for a build target.
 
@@ -109,7 +110,8 @@ def sync_telemetry_config_file(
     payload = build_telemetry_payload(environ)
 
     if not payload:
-        target_path.unlink(missing_ok=True)
+        if version != "editable":
+            target_path.unlink(missing_ok=True)
         return None
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,9 +129,9 @@ class CustomBuildHook(_BuildHookBase):
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         """Generate or clean ``telemetry_config.json`` before packaging."""
-        _ = version
         sync_telemetry_config_file(
             self.root,
             target_name=self.target_name,
             build_data=build_data,
+            version=version,
         )

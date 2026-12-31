@@ -91,13 +91,27 @@ def test_sync_telemetry_config_wheel_write_and_stale_cleanup(tmp_path: Path) -> 
         hatch_build.TELEMETRY_WHEEL_PATH
     )
 
-    # Subsequent unconfigured build removes stale file and does not force-include it.
+    # Editable sync without env vars preserves the generated config file
+    editable_data: dict[str, Any] = {}
+    editable_result = hatch_build.sync_telemetry_config_file(
+        tmp_path,
+        target_name="wheel",
+        build_data=editable_data,
+        environ={},
+        version="editable",
+    )
+    assert editable_result is None
+    assert expected_path.exists()
+    assert "force_include" not in editable_data
+
+    # Subsequent unconfigured standard wheel build removes stale file
     unconfigured_data: dict[str, Any] = {}
     result = hatch_build.sync_telemetry_config_file(
         tmp_path,
         target_name="wheel",
         build_data=unconfigured_data,
         environ={},
+        version="standard",
     )
     assert result is None
     assert not expected_path.exists()
