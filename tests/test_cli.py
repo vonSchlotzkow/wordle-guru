@@ -149,11 +149,12 @@ def test_cli_suggest_emits_metadata_only_telemetry(
         lambda **_kwargs: [Word("regen", 10), Word("segel", 8)],
     )
 
-    _run_cli(
+    output = _run_cli(
         monkeypatch,
         ["suggest", "--gh", "regen", ".o.x.", "--top-x", "5", "--lang", "de"],
     )
 
+    assert "Telemetry: on (posthog)" in output
     assert len(sent) == 1
     payload = sent[0].payload
     assert payload["event"] == "cli_command_executed"
@@ -207,3 +208,49 @@ def test_cli_is_in_wordlist_omits_user_word_and_survives_telemetry_error(
         monkeypatch, ["is-in-wordlist", "crane", "--lang", "en"]
     )
     assert "'crane' is contained in the wordlist." in output_after_error
+
+
+@pytest.mark.parametrize(
+    ("config", "env", "expected_status"),
+    [
+        (TelemetryConfig(), {}, "Telemetry: not configured"),
+        (
+            TelemetryConfig(
+                posthog=ProviderConfig("https://us.i.posthog.com", "phc_test")
+            ),
+            {},
+            "Telemetry: on (posthog)",
+        ),
+        (
+            TelemetryConfig(
+                posthog=ProviderConfig("https://us.i.posthog.com", "phc_test")
+            ),
+            {"DO_NOT_TRACK": "1"},
+            "Telemetry: off (opted out)",
+        ),
+    ],
+)
+def test_cli_suggest_status_distinguishes_telemetry_states(
+    monkeypatch: pytest.MonkeyPatch,
+    config: TelemetryConfig,
+    env: dict[str, str],
+    expected_status: str,
+) -> None:
+    def make_client() -> TelemetryClient:
+        return TelemetryClient(
+            frontend="cli",
+            mode="sync",
+            config=config,
+            sync_sender=lambda _spec, _timeout: None,
+            environ=env,
+        )
+
+    monkeypatch.setattr(cli, "_create_telemetry_client", make_client)
+    monkeypatch.setattr(
+        services,
+        "processed_dictionary",
+        lambda **_kwargs: [Word("regen", 10)],
+    )
+
+    output = _run_cli(monkeypatch, ["suggest", "--lang", "de"])
+    assert expected_status in output

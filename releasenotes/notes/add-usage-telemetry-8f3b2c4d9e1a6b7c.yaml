@@ -11,6 +11,8 @@ features:
     wired release and pre-release GitHub Pages deployments while keeping PR
     previews unconfigured by default.
   - |
-    Added persisted anonymous UUIDv4 identity with ephemeral fallback and
+    Added persisted anonymous UUIDv4 identity with ephemeral fallback,
     runtime opt-out support via ``DO_NOT_TRACK``, ``WORDLE_GURU_TELEMETRY``,
-    and browser Do Not Track / Global Privacy Control signals.
+    and browser Do Not Track / Global Privacy Control signals, and
+    three-state telemetry status visibility (not configured, enabled, or
+    opted out) across the GUI, TUI, and CLI status displays.

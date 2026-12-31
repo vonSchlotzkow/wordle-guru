@@ -749,6 +749,13 @@ class WordleGuruApp(ft.Container):
         except Exception:  # noqa: BLE001 - telemetry must never disrupt GUI UX
             logger.debug("GUI telemetry failed for %s", event, exc_info=True)
 
+    def _telemetry_status_labels(self) -> tuple[str, str]:
+        try:
+            client = self._get_telemetry()
+            return client.status_label(), client.status_label(compact=True)
+        except Exception:  # noqa: BLE001 - status rendering must never fail
+            return "Telemetry: not configured", "Telemetry: unconfigured"
+
     def _viewport_mode(self) -> str:
         if self._is_narrow:
             return "narrow"
@@ -1280,9 +1287,12 @@ class WordleGuruApp(ft.Container):
             compact_msg = f"{total:,} left"
             status_color = None
 
-        self.suggestions_area.status_text.value = status_msg
+        telemetry_full, telemetry_compact = self._telemetry_status_labels()
+        self.suggestions_area.status_text.value = f"{status_msg} | {telemetry_full}"
         self.suggestions_area.status_text.color = status_color
-        self.settings_area.compact_status_text.value = compact_msg
+        self.settings_area.compact_status_text.value = (
+            f"{compact_msg} | {telemetry_compact}"
+        )
         self.settings_area.compact_status_text.color = status_color
 
         self.suggestions_area.table.rows = self._build_suggestion_rows()

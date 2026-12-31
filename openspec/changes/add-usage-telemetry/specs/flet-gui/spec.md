@@ -12,3 +12,7 @@ The Flet GUI SHALL emit metadata-only usage telemetry events for startup and Ass
 #### Scenario: Assist-mode interaction events omit words and noisy tile clicks
 - **WHEN** the user changes settings, submits a valid guess, removes or undoes a guess, resets the session, selects a suggestion, or opens the release-notes dialog
 - **THEN** the GUI emits the corresponding metadata-only event (`settings_changed`, `guess_submitted`, `guess_removed`, `guess_undone`, `session_reset`, `suggestion_selected` with rank only, or `release_notes_opened`) without including guess or word strings and without emitting per-click tile-cycle events
+
+#### Scenario: Status display distinguishes telemetry states across wide and compact modes
+- **WHEN** the GUI renders its wide (`status_text`) or compact (`compact_status_text`) status display
+- **THEN** both status displays distinguish all three telemetry states: not configured, configured and active (listing active provider names in wide mode and a concise enabled label in compact mode), and configured but opted out

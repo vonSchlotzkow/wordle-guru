@@ -35,6 +35,13 @@ def _create_telemetry_client() -> TelemetryClient:
     return TelemetryClient(frontend="cli", mode="sync")
 
 
+def _telemetry_status_label() -> str:
+    try:
+        return _create_telemetry_client().status_label()
+    except Exception:  # noqa: BLE001 - telemetry must never disrupt CLI UX
+        return "Telemetry: not configured"
+
+
 def _track_cli_command(command: str, **properties: object) -> None:
     try:
         _create_telemetry_client().track(
@@ -98,7 +105,9 @@ def suggest(
     matching_count: int | None = None
     try:
         app.console.log(
-            config, [(matcher.guess, matcher.hint) for matcher in guess_hint]
+            config,
+            [(matcher.guess, matcher.hint) for matcher in guess_hint],
+            _telemetry_status_label(),
         )
         for idx, gh in enumerate(guess_hint):
             if idx > 0:

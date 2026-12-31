@@ -600,21 +600,29 @@ class WordleGuruTUI(App[None]):
         )
         self._refresh_status()
 
+    def _telemetry_status_label(self) -> str:
+        try:
+            return self._telemetry.status_label()
+        except Exception:  # noqa: BLE001 - status rendering must never fail
+            return "Telemetry: not configured"
+
     def _refresh_status(self) -> None:
         status = self.query_one("#status-bar", Static)
         spinner = self.query_one("#loading-indicator", LoadingIndicator)
         spinner.set_class(self._loading, "visible")
         status.set_class(bool(self._error_message), "error")
+        telemetry_label = self._telemetry_status_label()
         if self._loading:
-            status.update(
+            base = (
                 f"Loading '{self.session.lang}' (length {self.session.wordlength})..."
             )
         elif self._error_message:
-            status.update(self._error_message)
+            base = self._error_message
         else:
             shown = len(self.session.suggestions)
             total = self.session.remaining_count
-            status.update(f"Ready - {total:,} matching words (showing top {shown})")
+            base = f"Ready - {total:,} matching words (showing top {shown})"
+        status.update(f"{base} | {telemetry_label}")
 
     def _refresh_board(self) -> None:
         board = self.query_one("#guess-board", ScrollableContainer)

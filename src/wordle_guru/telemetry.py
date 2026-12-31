@@ -71,6 +71,16 @@ class TelemetryConfig:
         """Return whether at least one provider is configured."""
         return self.openpanel is not None or self.posthog is not None
 
+    @property
+    def provider_names(self) -> tuple[str, ...]:
+        """Return the ordered names of configured telemetry providers."""
+        providers: list[str] = []
+        if self.openpanel is not None:
+            providers.append("openpanel")
+        if self.posthog is not None:
+            providers.append("posthog")
+        return tuple(providers)
+
 
 @dataclass(frozen=True, slots=True)
 class HttpRequestSpec:
@@ -429,6 +439,17 @@ class TelemetryClient:
     def enabled(self) -> bool:
         """Return whether telemetry is configured and not opted out."""
         return self._config.enabled and not is_opted_out(self._environ)
+
+    def status_label(self, *, compact: bool = False) -> str:
+        """Return a concise, side-effect-free telemetry status string for UI display."""
+        if not self._config.enabled:
+            return "Telemetry: unconfigured" if compact else "Telemetry: not configured"
+        if is_opted_out(self._environ):
+            return "Telemetry: opted out" if compact else "Telemetry: off (opted out)"
+        if compact:
+            return "Telemetry: on"
+        providers = ", ".join(self._config.provider_names)
+        return f"Telemetry: on ({providers})"
 
     def set_async_scheduler(self, scheduler: AsyncScheduler | None) -> None:
         """Attach or replace the async task scheduler (e.g. ``page.run_task``)."""
