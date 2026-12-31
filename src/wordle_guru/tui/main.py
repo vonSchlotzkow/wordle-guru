@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -11,6 +12,7 @@ from wordle_guru import services
 from wordle_guru.model import LetterState, Word
 from wordle_guru.release_notes import ReleaseNotes, app_version, load_release_notes
 from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
+from wordle_guru.telemetry import TelemetryClient
 
 logger = logging.getLogger(__name__)
 
@@ -388,8 +390,9 @@ class WordleGuruTUI(App[None]):
         dict_loader: DictLoader | None = None,
         release_notes: ReleaseNotes | None = None,
         app_version_str: str | None = None,
+        telemetry: TelemetryClient | None = None,
     ) -> None:
-        """Initialize the TUI with optional session, loader, and release notes."""
+        """Initialize the TUI with optional session, loader, notes, and telemetry."""
         super().__init__()
         self.session = session or AssistSession(limit=DEFAULT_SUGGESTION_LIMIT)
         self._dict_loader: DictLoader = dict_loader or _default_dict_loader
@@ -399,13 +402,24 @@ class WordleGuruTUI(App[None]):
         self._release_notes = (
             release_notes if release_notes is not None else load_release_notes()
         )
+        self._telemetry = (
+            telemetry
+            if telemetry is not None
+            else TelemetryClient(
+                frontend="tui",
+                mode="background",
+                app_version_str=self._app_version,
+            )
+        )
         self.title = f"wordle-guru {self._app_version} (Assist)"
         self.sub_title = "in-work" if self._release_notes.has_unreleased else ""
         self._load_request_id = 0
+        self._load_started_at = 0.0
         self._loading = False
         self._error_message = ""
         self._was_compact = False
         self._settings_expanded = False
+        self._viewport_mode = "wide"
 
     def compose(self) -> ComposeResult:
         """Build the Assist-mode widget tree."""
@@ -456,13 +470,33 @@ class WordleGuruTUI(App[None]):
                 yield DataTable(id="suggestions-table", cursor_type="row")
         yield Footer()
 
+    def _track(self, event: str, **properties: object) -> None:
+        try:
+            self._telemetry.track(event, properties)
+        except Exception:  # noqa: BLE001 - telemetry must never disrupt TUI UX
+            logger.debug("TUI telemetry failed for %s", event, exc_info=True)
+
     def on_mount(self) -> None:
         """Configure the suggestions table, apply layout mode, and load dictionary."""
         table = self.query_one("#suggestions-table", DataTable)
         table.add_columns("#", "Coverage", "Word")
         self._apply_responsive_classes(self.size.width, self.size.height)
+        self._track(
+            "app_started",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            viewport_mode=self._viewport_mode,
+        )
         self._refresh_views()
         self._start_dictionary_load()
+
+    def on_unmount(self) -> None:
+        """Flush pending background telemetry events when the TUI exits."""
+        try:
+            self._telemetry.close()
+        except Exception:  # noqa: BLE001 - telemetry shutdown must never raise
+            logger.debug("TUI telemetry close failed", exc_info=True)
 
     def on_resize(self, event: events.Resize) -> None:
         """Update responsive CSS classes when the terminal is resized."""
@@ -480,6 +514,7 @@ class WordleGuruTUI(App[None]):
         is_narrow = width < NARROW_WIDTH
         is_short = height < SHORT_HEIGHT
         is_compact = is_narrow or is_short
+        self._viewport_mode = "narrow" if is_narrow else "short" if is_short else "wide"
         if is_compact and not self._was_compact:
             self._settings_expanded = False
         self._was_compact = is_compact
@@ -497,6 +532,7 @@ class WordleGuruTUI(App[None]):
     def _start_dictionary_load(self) -> None:
         self._load_request_id += 1
         request_id = self._load_request_id
+        self._load_started_at = time.monotonic()
         self._loading = True
         self._error_message = ""
         self._refresh_status()
@@ -519,23 +555,49 @@ class WordleGuruTUI(App[None]):
         try:
             words = self._dict_loader(lang, wordlength, asciionly=asciionly)
         except Exception as exc:  # noqa: BLE001 - surface load errors in UI
-            self.call_from_thread(self._on_dictionary_error, request_id, str(exc))
+            self.call_from_thread(
+                self._on_dictionary_error,
+                request_id,
+                str(exc),
+                type(exc).__name__,
+            )
             return
         self.call_from_thread(self._on_dictionary_loaded, request_id, words)
 
     def _on_dictionary_loaded(self, request_id: int, words: list[Word]) -> None:
         if request_id != self._load_request_id:
             return
+        duration_ms = round((time.monotonic() - self._load_started_at) * 1000)
         self._loading = False
         self._error_message = ""
         self.session.set_wordlist(words)
+        self._track(
+            "dictionary_loaded",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            word_count=len(words),
+            duration_ms=max(0, duration_ms),
+        )
         self._refresh_views()
 
-    def _on_dictionary_error(self, request_id: int, message: str) -> None:
+    def _on_dictionary_error(
+        self,
+        request_id: int,
+        message: str,
+        error_type: str = "Exception",
+    ) -> None:
         if request_id != self._load_request_id:
             return
         self._loading = False
         self._error_message = f"Dictionary error: {message}"
+        self._track(
+            "dictionary_load_failed",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            error_type=error_type,
+        )
         self._refresh_status()
 
     def _refresh_status(self) -> None:
@@ -601,6 +663,13 @@ class WordleGuruTUI(App[None]):
             return
         self._set_validation_error("")
         guess_input.value = ""
+        self._track(
+            "guess_submitted",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            guess_count=len(self.session.entries),
+            remaining_count=self.session.remaining_count,
+        )
         self._refresh_views()
 
     def action_focus_input(self) -> None:
@@ -611,12 +680,19 @@ class WordleGuruTUI(App[None]):
         """Remove the last guess row and refresh suggestions."""
         if self.session.undo() is not None:
             self._set_validation_error("")
+            self._track(
+                "guess_undone",
+                guess_count=len(self.session.entries),
+                remaining_count=self.session.remaining_count,
+            )
             self._refresh_views()
 
     def action_reset_guesses(self) -> None:
         """Clear all guesses while preserving current settings."""
+        cleared_count = len(self.session.entries)
         self.session.reset()
         self._set_validation_error("")
+        self._track("session_reset", cleared_guess_count=cleared_count)
         self._refresh_views()
 
     def action_toggle_settings(self) -> None:
@@ -630,6 +706,10 @@ class WordleGuruTUI(App[None]):
 
     def action_show_release_notes(self) -> None:
         """Open the scrollable release-notes modal screen."""
+        self._track(
+            "release_notes_opened",
+            has_unreleased=self._release_notes.has_unreleased,
+        )
         self.push_screen(ReleaseNotesModal(self._app_version, self._release_notes))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -647,6 +727,11 @@ class WordleGuruTUI(App[None]):
             self._refresh_suggestions()
         elif isinstance(button, RemoveGuessButton):
             self.session.remove_guess(button.row_index)
+            self._track(
+                "guess_removed",
+                guess_count=len(self.session.entries),
+                remaining_count=self.session.remaining_count,
+            )
             self._refresh_views()
         elif button.id == "add-button":
             self._submit_guess()
@@ -663,12 +748,21 @@ class WordleGuruTUI(App[None]):
             return
         if event.select.id == "lang-select":
             changed = self.session.set_settings(lang=str(event.value))
+            changed_field = "lang"
         elif event.select.id == "length-select" and isinstance(event.value, int):
             changed = self.session.set_settings(wordlength=event.value)
+            changed_field = "wordlength"
         else:
             return
 
         if changed:
+            self._track(
+                "settings_changed",
+                lang=self.session.lang,
+                wordlength=self.session.wordlength,
+                asciionly=self.session.asciionly,
+                changed_fields=[changed_field],
+            )
             self._refresh_views()
             self._start_dictionary_load()
 
@@ -677,6 +771,13 @@ class WordleGuruTUI(App[None]):
         if event.checkbox.id != "ascii-checkbox":
             return
         if self.session.set_settings(asciionly=event.value):
+            self._track(
+                "settings_changed",
+                lang=self.session.lang,
+                wordlength=self.session.wordlength,
+                asciionly=self.session.asciionly,
+                changed_fields=["asciionly"],
+            )
             self._refresh_views()
             self._start_dictionary_load()
 
@@ -684,8 +785,18 @@ class WordleGuruTUI(App[None]):
         """Prefill and focus the guess input with the selected suggestion."""
         if event.row_key.value is None:
             return
+        selected_word = str(event.row_key.value)
+        rank = next(
+            (s.rank for s in self.session.suggestions if s.word == selected_word),
+            None,
+        )
+        self._track(
+            "suggestion_selected",
+            rank=rank,
+            remaining_count=self.session.remaining_count,
+        )
         guess_input = self.query_one("#guess-input", Input)
-        guess_input.value = str(event.row_key.value)
+        guess_input.value = selected_word
         guess_input.focus()
 
 

@@ -1,0 +1,16 @@
+---
+features:
+  - |
+    Added optional, build-time configurable, metadata-only usage telemetry
+    supporting commercial and self-hosted OpenPanel and/or PostHog across the
+    CLI, Textual TUI, and desktop/static-web Flet GUI with zero new runtime
+    dependencies.
+  - |
+    Injected telemetry connection details exclusively at build time via a
+    custom Hatchling hook (excluded from source control and ``sdist``) and
+    wired release and pre-release GitHub Pages deployments while keeping PR
+    previews unconfigured by default.
+  - |
+    Added persisted anonymous UUIDv4 identity with ephemeral fallback and
+    runtime opt-out support via ``DO_NOT_TRACK``, ``WORDLE_GURU_TELEMETRY``,
+    and browser Do Not Track / Global Privacy Control signals.

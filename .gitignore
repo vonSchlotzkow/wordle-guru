@@ -162,6 +162,7 @@ cython_debug/
 # Flet
 storage/
 
-# Build-generated package metadata and release notes
+# Build-generated package metadata, release notes, and telemetry config
 src/wordle_guru/_version.py
 src/wordle_guru/resources/release_notes.json
+src/wordle_guru/resources/telemetry_config.json

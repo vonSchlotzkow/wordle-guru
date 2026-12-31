@@ -5,11 +5,18 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from wordle_guru import cli
+from wordle_guru import cli, services
+from wordle_guru.model import Word
 from wordle_guru.release_notes import (
     UNAVAILABLE_NOTES_MESSAGE,
     ReleaseNotes,
     load_release_notes,
+)
+from wordle_guru.telemetry import (
+    HttpRequestSpec,
+    ProviderConfig,
+    TelemetryClient,
+    TelemetryConfig,
 )
 
 SAMPLE_PAYLOAD: dict[str, Any] = {
@@ -117,3 +124,86 @@ def test_cli_release_notes_missing_fallback(monkeypatch: pytest.MonkeyPatch) -> 
     output = _run_cli(monkeypatch, ["release-notes"])
     assert "wordle-guru dev" in output
     assert UNAVAILABLE_NOTES_MESSAGE in output
+
+
+def test_cli_suggest_emits_metadata_only_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[HttpRequestSpec] = []
+
+    def make_client() -> TelemetryClient:
+        return TelemetryClient(
+            frontend="cli",
+            mode="sync",
+            config=TelemetryConfig(
+                posthog=ProviderConfig("https://us.i.posthog.com", "phc_test"),
+            ),
+            sync_sender=lambda spec, _timeout: sent.append(spec),
+            environ={},
+        )
+
+    monkeypatch.setattr(cli, "_create_telemetry_client", make_client)
+    monkeypatch.setattr(
+        services,
+        "processed_dictionary",
+        lambda **_kwargs: [Word("regen", 10), Word("segel", 8)],
+    )
+
+    _run_cli(
+        monkeypatch,
+        ["suggest", "--gh", "regen", ".o.x.", "--top-x", "5", "--lang", "de"],
+    )
+
+    assert len(sent) == 1
+    payload = sent[0].payload
+    assert payload["event"] == "cli_command_executed"
+    props = payload["properties"]
+    assert props["frontend"] == "cli"
+    assert props["command"] == "suggest"
+    assert props["lang"] == "de"
+    assert props["wordlength"] == 5  # noqa: PLR2004
+    assert props["guess_count"] == 1
+    assert props["top_x_set"] is True
+    assert props["success"] is True
+    assert "regen" not in json.dumps(payload)
+    assert ".o.x." not in json.dumps(payload)
+
+
+def test_cli_is_in_wordlist_omits_user_word_and_survives_telemetry_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[HttpRequestSpec] = []
+
+    def make_client() -> TelemetryClient:
+        return TelemetryClient(
+            frontend="cli",
+            mode="sync",
+            config=TelemetryConfig(
+                openpanel=ProviderConfig("https://api.openpanel.dev", "op_test"),
+            ),
+            sync_sender=lambda spec, _timeout: sent.append(spec),
+            environ={},
+        )
+
+    monkeypatch.setattr(cli, "_create_telemetry_client", make_client)
+    monkeypatch.setattr(
+        services,
+        "processed_dictionary",
+        lambda **_kwargs: [Word("crane", 10)],
+    )
+
+    output = _run_cli(monkeypatch, ["is-in-wordlist", "crane", "--lang", "en"])
+    assert "'crane' is contained in the wordlist." in output
+    assert len(sent) == 1
+    assert "crane" not in json.dumps(sent[0].payload)
+    assert sent[0].payload["payload"]["properties"]["command"] == "is_in_wordlist"
+
+    def broken_client() -> TelemetryClient:
+        msg = "telemetry init boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(cli, "_create_telemetry_client", broken_client)
+    output_after_error = _run_cli(
+        monkeypatch, ["is-in-wordlist", "crane", "--lang", "en"]
+    )
+    assert "'crane' is contained in the wordlist." in output_after_error
