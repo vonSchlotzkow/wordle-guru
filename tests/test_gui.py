@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -11,6 +12,12 @@ from wordle_guru.release_notes import (
     UNAVAILABLE_NOTES_MESSAGE,
     ReleaseNotes,
     load_release_notes,
+)
+from wordle_guru.telemetry import (
+    HttpRequestSpec,
+    ProviderConfig,
+    TelemetryClient,
+    TelemetryConfig,
 )
 
 MOCK_WORDS = [
@@ -583,3 +590,125 @@ def test_gui_tagged_release_omits_in_work_and_unavailable_fallback() -> None:
     joined = "\n".join(_collect_text_values(dialog))
     assert "dev" in joined
     assert UNAVAILABLE_NOTES_MESSAGE in joined
+
+
+def test_gui_desktop_telemetry_events_omit_words_and_tile_clicks() -> None:
+    sent: list[HttpRequestSpec] = []
+    client = TelemetryClient(
+        frontend="gui_desktop",
+        mode="background",
+        config=TelemetryConfig(
+            posthog=ProviderConfig("https://us.i.posthog.com", "phc_gui"),
+        ),
+        sync_sender=lambda spec, _timeout: sent.append(spec),
+        environ={},
+    )
+
+    app = gui_main.WordleGuruApp()
+    app.configure(dict_loader=_fake_loader, telemetry=client)
+    app.did_mount()
+
+    assert app.submit_guess("regen") is True
+    # Tile cycling must NOT emit telemetry
+    app.toggle_tile(0, 3)
+    app.toggle_tile(0, 3)
+
+    app.select_suggestion("pixel")
+    app.remove_guess(0)
+    app.submit_guess("stern")
+    app.undo_guess()
+    app.submit_guess("crane")
+    app.reset_guesses()
+    app.apply_settings(lang="en", asciionly=False)
+    app.open_release_notes()
+    app.will_unmount()
+
+    event_names = [spec.payload["event"] for spec in sent]
+    assert "app_started" in event_names
+    assert "dictionary_loaded" in event_names
+    assert "guess_submitted" in event_names
+    assert "suggestion_selected" in event_names
+    assert "guess_removed" in event_names
+    assert "guess_undone" in event_names
+    assert "session_reset" in event_names
+    assert "settings_changed" in event_names
+    assert "release_notes_opened" in event_names
+    assert "tile_cycled" not in event_names
+
+    serialized = json.dumps([spec.payload for spec in sent])
+    for secret_word in ("regen", "stern", "crane", "pixel", "eitel"):
+        assert secret_word not in serialized
+
+    selected = next(
+        spec.payload for spec in sent if spec.payload["event"] == "suggestion_selected"
+    )
+    assert selected["properties"]["frontend"] == "gui_desktop"
+    assert selected["properties"]["rank"] == 1
+
+
+def test_gui_web_telemetry_uses_run_task_and_handles_load_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled: list[Callable[[], Any]] = []
+    sent: list[HttpRequestSpec] = []
+
+    class FakeWebPage:
+        web = True
+        width = 1024
+        height = 768
+        on_resize = None
+        on_media_change = None
+
+        def run_task(self, handler: Callable[[], Any]) -> None:
+            scheduled.append(handler)
+
+        def show_dialog(self, _dialog: ft.AlertDialog) -> None:
+            pass
+
+    async def failing_async_loader(
+        _lang: str, _wordlength: int, *, asciionly: bool
+    ) -> list[Word]:
+        _ = asciionly
+        msg = "cors failure"
+        raise RuntimeError(msg)
+
+    async def fake_async_sender(spec: HttpRequestSpec, _timeout: float) -> None:
+        sent.append(spec)
+        if spec.provider == "openpanel":
+            msg = "simulated web telemetry error"
+            raise RuntimeError(msg)
+
+    client = TelemetryClient(
+        frontend="gui_web",
+        mode="async",
+        config=TelemetryConfig(
+            openpanel=ProviderConfig("https://op.example", "op_web"),
+            posthog=ProviderConfig("https://ph.example", "phc_web"),
+        ),
+        async_sender=fake_async_sender,
+        environ={},
+    )
+
+    app = gui_main.WordleGuruApp()
+    app.configure(async_dict_loader=failing_async_loader, telemetry=client)
+    monkeypatch.setattr(app, "_mounted_page", FakeWebPage)
+    monkeypatch.setattr(app, "update", lambda: None)
+
+    app.did_mount()
+
+    # Drain all scheduled async tasks (app_started, dictionary load, load_failed)
+    idx = 0
+    while idx < len(scheduled):
+        asyncio.run(scheduled[idx]())
+        idx += 1
+
+    assert client._worker_thread is None  # noqa: SLF001 - web path uses run_task only
+    posthog_events = [spec.payload for spec in sent if spec.provider == "posthog"]
+    event_names = [evt["event"] for evt in posthog_events]
+    assert "app_started" in event_names
+    assert "dictionary_load_failed" in event_names
+    failed = next(
+        evt for evt in posthog_events if evt["event"] == "dictionary_load_failed"
+    )
+    assert failed["properties"]["frontend"] == "gui_web"
+    assert failed["properties"]["error_type"] == "RuntimeError"

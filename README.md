@@ -100,3 +100,45 @@ To deploy automatically with [.github/workflows/pages.yml](.github/workflows/pag
    - **Pull request previews (same-repository PR `opened`, `synchronize`, `reopened`)**: published at `/pr/<pr-number>/` (`https://<user>.github.io/<repo>/pr/<pr-number>/`), with the preview URL posted and updated in a sticky PR comment and workflow job summary.
    - **Automatic cleanup (same-repository PR `closed`)**: removes `/pr/<pr-number>/` from `gh-pages` and updates the sticky PR comment if present.
    - **Fork pull requests**: preview publishing and PR commenting are skipped automatically so untrusted fork code never runs with write permissions.
+
+## Usage Telemetry (Optional, Build-Time Configured)
+
+All three frontends (CLI, Textual TUI, and desktop/web Flet GUI) support optional, metadata-only usage telemetry with [OpenPanel](https://openpanel.dev/) and/or [PostHog](https://posthog.com/) — both commercial cloud and self-hosted deployments.
+
+- **No credentials in source code**: Connection details are injected exclusively at build time into a gitignored package resource (`telemetry_config.json`) bundled into wheels and static Flet web builds (`app.zip`), and excluded from source distributions (`sdist`). Unconfigured builds operate as a strict no-op.
+- **Metadata only**: Events record frontend type, version, language, word length, ASCII-only flag, counts, suggestion rank, and error type — never user-entered words, guesses, hint strings, or personal identifiers.
+- **Anonymous identity**: Each user environment stores a random anonymous UUIDv4 (OS user data directory on native platforms, `localStorage` on web) and falls back silently to an ephemeral per-session UUIDv4 if storage is unavailable.
+
+### Build-Time Environment Variables
+
+Set either or both provider pairs before running `uv build --wheel` or `nox -s build_web`:
+
+| Variable | Description |
+| --- | --- |
+| `WORDLE_GURU_OPENPANEL_URL` | OpenPanel base URL (e.g. `https://api.openpanel.dev` or `https://op.example.com`) |
+| `WORDLE_GURU_OPENPANEL_TOKEN` | OpenPanel **write-only** public client ID (never use `client-secret`) |
+| `WORDLE_GURU_POSTHOG_URL` | PostHog base URL (e.g. `https://us.i.posthog.com`, `https://eu.i.posthog.com`, or `https://posthog.example.com`) |
+| `WORDLE_GURU_POSTHOG_TOKEN` | PostHog public project token (`phc_...`, never a Personal API key) |
+| `WORDLE_GURU_DEPLOY_CHANNEL` | Optional deployment channel label attached to events (e.g. `release`, `prerelease`) |
+
+Example local configured wheel + static web build:
+
+```bash
+WORDLE_GURU_OPENPANEL_URL="https://api.openpanel.dev" \
+WORDLE_GURU_OPENPANEL_TOKEN="<write-only-client-id>" \
+WORDLE_GURU_POSTHOG_URL="https://eu.i.posthog.com" \
+WORDLE_GURU_POSTHOG_TOKEN="phc_<project-token>" \
+WORDLE_GURU_DEPLOY_CHANNEL="release" \
+nox -s build_web -- --base-url wordle-guru
+```
+
+For GitHub Pages deployments ([.github/workflows/pages.yml](.github/workflows/pages.yml)), define the URL variables under repository **Variables** and tokens under repository **Secrets** (or **Variables**). Telemetry is injected for `release` (`/`) and `prerelease` (`/next`) builds while pull-request previews (`/pr/<pr-number>/`) stay unconfigured by default.
+
+> **Self-hosted notes:** Because wheels and static web bundles are client-side artifacts, configure OpenPanel with a **write-only** client (no `client-secret`) and PostHog with a public project token (`phc_...`). When serving the static web GUI from a different origin (such as GitHub Pages), ensure your self-hosted reverse proxy allows cross-origin `POST` requests with `Content-Type` and `openpanel-client-id` headers (`Access-Control-Allow-Origin` and `Access-Control-Allow-Headers`).
+
+### User Opt-Out
+
+Telemetry is suppressed (no network calls and no anonymous ID persistence) whenever any of the following runtime opt-out signals is set:
+
+- **Native (CLI, TUI, desktop GUI)**: `DO_NOT_TRACK=1` (any non-empty value except `0`/`false`) or `WORDLE_GURU_TELEMETRY=0` (`0`, `false`, `off`, or `no`).
+- **Static web GUI**: browser Do Not Track (`navigator.doNotTrack == "1"` or `"yes"`) or Global Privacy Control (`navigator.globalPrivacyControl`).

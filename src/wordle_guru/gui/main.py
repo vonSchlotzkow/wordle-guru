@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import time
 from collections.abc import Callable
 from typing import Protocol
 
@@ -15,6 +16,7 @@ from wordle_guru.release_notes import (
     load_release_notes,
 )
 from wordle_guru.session import DEFAULT_SUGGESTION_LIMIT, AssistSession
+from wordle_guru.telemetry import TelemetryClient
 
 logger = logging.getLogger(__name__)
 
@@ -602,8 +604,11 @@ class WordleGuruApp(ft.Container):
         self._async_dict_loader: AsyncDictLoader = _default_async_dict_loader
         self._app_version = app_version()
         self._release_notes = load_release_notes()
+        self._telemetry: TelemetryClient | None = None
+        self._telemetry_injected = False
         self._active_dialog: ft.AlertDialog | None = None
         self._load_request_id = 0
+        self._load_started_at = 0.0
         self._loading = False
         self._error_message = ""
         self._viewport_width: float | None = None
@@ -674,7 +679,7 @@ class WordleGuruApp(ft.Container):
         self._apply_layout_mode(refresh_rows=False)
         self.refresh_ui(update_page=False)
 
-    def configure(
+    def configure(  # noqa: PLR0913 - keyword-only DI hooks for tests
         self,
         *,
         session: AssistSession | None = None,
@@ -682,8 +687,9 @@ class WordleGuruApp(ft.Container):
         async_dict_loader: AsyncDictLoader | None = None,
         release_notes: ReleaseNotes | None = None,
         app_version_str: str | None = None,
+        telemetry: TelemetryClient | None = None,
     ) -> None:
-        """Inject custom session, loaders, version, or release notes (for tests)."""
+        """Inject custom session, loaders, version, release notes, or telemetry."""
         if session is not None:
             self.session = session
         if dict_loader is not None:
@@ -694,12 +700,61 @@ class WordleGuruApp(ft.Container):
             self._release_notes = release_notes
         if app_version_str is not None:
             self._app_version = app_version_str
+        if telemetry is not None:
+            self._telemetry = telemetry
+            self._telemetry_injected = True
         self.settings_area.lang_dropdown.value = self.session.lang
         self.settings_area.ascii_checkbox.value = self.session.asciionly
         self.settings_area.length_slider.value = self.session.wordlength
         self.settings_area.length_label.value = f"Length: {self.session.wordlength}"
         self._sync_version_controls()
         self.refresh_ui(update_page=False)
+
+    def _get_telemetry(self) -> TelemetryClient:
+        page = self._mounted_page()
+        is_web = _is_web_runtime(page)
+        scheduler = (
+            (lambda handler: page.run_task(handler))
+            if is_web and page is not None
+            else None
+        )
+        if self._telemetry is None:
+            self._telemetry = TelemetryClient(
+                frontend="gui_web" if is_web else "gui_desktop",
+                mode="async" if is_web else "background",
+                app_version_str=self._app_version,
+                async_scheduler=scheduler,
+            )
+        elif (
+            not self._telemetry_injected and is_web and self._telemetry.mode != "async"
+        ):
+            self._telemetry.close()
+            self._telemetry = TelemetryClient(
+                frontend="gui_web",
+                mode="async",
+                app_version_str=self._app_version,
+                async_scheduler=scheduler,
+            )
+        elif (
+            scheduler is not None
+            and self._telemetry.mode == "async"
+            and self._telemetry._async_scheduler is None  # noqa: SLF001
+        ):
+            self._telemetry.set_async_scheduler(scheduler)
+        return self._telemetry
+
+    def _track(self, event: str, **properties: object) -> None:
+        try:
+            self._get_telemetry().track(event, properties)
+        except Exception:  # noqa: BLE001 - telemetry must never disrupt GUI UX
+            logger.debug("GUI telemetry failed for %s", event, exc_info=True)
+
+    def _viewport_mode(self) -> str:
+        if self._is_narrow:
+            return "narrow"
+        if self._is_short:
+            return "short"
+        return "wide"
 
     def _sync_version_controls(self) -> None:
         has_unreleased = self._release_notes.has_unreleased
@@ -715,6 +770,10 @@ class WordleGuruApp(ft.Container):
 
     def open_release_notes(self) -> ft.AlertDialog:
         """Open the scrollable release-notes dialog."""
+        self._track(
+            "release_notes_opened",
+            has_unreleased=self._release_notes.has_unreleased,
+        )
         dialog = build_release_notes_dialog(
             self._app_version,
             self._release_notes,
@@ -779,7 +838,23 @@ class WordleGuruApp(ft.Container):
                 view_insets_bottom=inset_bottom,
                 update_page=False,
             )
+        self._track(
+            "app_started",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            viewport_mode=self._viewport_mode(),
+        )
         self.start_dictionary_load()
+
+    def will_unmount(self) -> None:
+        """Flush pending background telemetry events when the GUI unmounts."""
+        if self._telemetry is None:
+            return
+        try:
+            self._telemetry.close()
+        except Exception:  # noqa: BLE001 - telemetry shutdown must never raise
+            logger.debug("GUI telemetry close failed", exc_info=True)
 
     def _set_error(self, message: str) -> None:
         self.guessing_area.error_text.value = message
@@ -922,6 +997,7 @@ class WordleGuruApp(ft.Container):
         """Load the active dictionary off the UI thread with stale-result guard."""
         self._load_request_id += 1
         request_id = self._load_request_id
+        self._load_started_at = time.monotonic()
         lang = self.session.lang
         wordlength = self.session.wordlength
         asciionly = self.session.asciionly
@@ -933,7 +1009,7 @@ class WordleGuruApp(ft.Container):
             try:
                 words = self._dict_loader(lang, wordlength, asciionly=asciionly)
             except Exception as exc:  # noqa: BLE001 - surface load errors in UI
-                self._on_dictionary_error(request_id, str(exc))
+                self._on_dictionary_error(request_id, str(exc), type(exc).__name__)
                 return
             self._on_dictionary_loaded(request_id, words)
 
@@ -943,7 +1019,7 @@ class WordleGuruApp(ft.Container):
                     lang, wordlength, asciionly=asciionly
                 )
             except Exception as exc:  # noqa: BLE001 - surface load errors in UI
-                self._on_dictionary_error(request_id, str(exc))
+                self._on_dictionary_error(request_id, str(exc), type(exc).__name__)
                 return
             self._on_dictionary_loaded(request_id, words)
 
@@ -958,16 +1034,37 @@ class WordleGuruApp(ft.Container):
     def _on_dictionary_loaded(self, request_id: int, words: list[Word]) -> None:
         if request_id != self._load_request_id:
             return
+        duration_ms = round((time.monotonic() - self._load_started_at) * 1000)
         self._loading = False
         self._error_message = ""
         self.session.set_wordlist(words)
+        self._track(
+            "dictionary_loaded",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            word_count=len(words),
+            duration_ms=max(0, duration_ms),
+        )
         self.refresh_ui()
 
-    def _on_dictionary_error(self, request_id: int, message: str) -> None:
+    def _on_dictionary_error(
+        self,
+        request_id: int,
+        message: str,
+        error_type: str = "Exception",
+    ) -> None:
         if request_id != self._load_request_id:
             return
         self._loading = False
         self._error_message = f"Dictionary error: {message}"
+        self._track(
+            "dictionary_load_failed",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            asciionly=self.session.asciionly,
+            error_type=error_type,
+        )
         self.refresh_ui()
 
     def apply_settings(
@@ -978,6 +1075,14 @@ class WordleGuruApp(ft.Container):
         asciionly: bool | None = None,
     ) -> None:
         """Update session settings and reload the dictionary if needed."""
+        changed_fields: list[str] = []
+        if lang is not None and lang != self.session.lang:
+            changed_fields.append("lang")
+        if wordlength is not None and wordlength != self.session.wordlength:
+            changed_fields.append("wordlength")
+        if asciionly is not None and asciionly != self.session.asciionly:
+            changed_fields.append("asciionly")
+
         changed = self.session.set_settings(
             lang=lang,
             wordlength=wordlength,
@@ -985,6 +1090,13 @@ class WordleGuruApp(ft.Container):
         )
         self.settings_area.length_label.value = f"Length: {self.session.wordlength}"
         if changed:
+            self._track(
+                "settings_changed",
+                lang=self.session.lang,
+                wordlength=self.session.wordlength,
+                asciionly=self.session.asciionly,
+                changed_fields=changed_fields,
+            )
             self._set_error("")
             self.refresh_ui()
             self.start_dictionary_load()
@@ -999,6 +1111,13 @@ class WordleGuruApp(ft.Container):
             return False
         self._set_error("")
         self.guessing_area.next_guess.value = ""
+        self._track(
+            "guess_submitted",
+            lang=self.session.lang,
+            wordlength=self.session.wordlength,
+            guess_count=len(self.session.entries),
+            remaining_count=self.session.remaining_count,
+        )
         self.refresh_ui()
         return True
 
@@ -1011,22 +1130,43 @@ class WordleGuruApp(ft.Container):
     def remove_guess(self, row_index: int) -> None:
         """Remove a specific guess row and refresh suggestions."""
         self.session.remove_guess(row_index)
+        self._track(
+            "guess_removed",
+            guess_count=len(self.session.entries),
+            remaining_count=self.session.remaining_count,
+        )
         self.refresh_ui()
 
     def undo_guess(self) -> None:
         """Remove the last guess row and refresh suggestions."""
         if self.session.undo() is not None:
             self._set_error("")
+            self._track(
+                "guess_undone",
+                guess_count=len(self.session.entries),
+                remaining_count=self.session.remaining_count,
+            )
             self.refresh_ui()
 
     def reset_guesses(self) -> None:
         """Clear all guesses while preserving settings and dictionary."""
+        cleared_count = len(self.session.entries)
         self.session.reset()
         self._set_error("")
+        self._track("session_reset", cleared_guess_count=cleared_count)
         self.refresh_ui()
 
     def select_suggestion(self, word: str) -> None:
         """Prefill the next-guess input field with ``word``."""
+        rank = next(
+            (s.rank for s in self.session.suggestions if s.word == word),
+            None,
+        )
+        self._track(
+            "suggestion_selected",
+            rank=rank,
+            remaining_count=self.session.remaining_count,
+        )
         self.guessing_area.next_guess.value = word
         self._set_error("")
         self._safe_update()

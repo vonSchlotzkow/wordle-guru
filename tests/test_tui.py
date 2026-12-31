@@ -1,17 +1,24 @@
 import asyncio
+import json
 import os
 import sys
 from io import StringIO
 
 import pytest
 from rich.console import Console
-from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets import Button, Checkbox, DataTable, Input, Select, Static
 
 from wordle_guru.model import LetterState, Word
 from wordle_guru.release_notes import (
     UNAVAILABLE_NOTES_MESSAGE,
     ReleaseNotes,
     load_release_notes,
+)
+from wordle_guru.telemetry import (
+    HttpRequestSpec,
+    ProviderConfig,
+    TelemetryClient,
+    TelemetryConfig,
 )
 from wordle_guru.tui import main as tui_main
 from wordle_guru.tui.main import (
@@ -428,3 +435,135 @@ def test_tui_cli_version_flag(
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert "0.8.0.post1.dev1" in captured.out
+
+
+async def _exercise_tui_telemetry_flow(client: TelemetryClient) -> None:
+    app = WordleGuruTUI(dict_loader=_fake_loader, telemetry=client)
+    async with app.run_test(size=(120, 35)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+
+        guess_input = app.query_one("#guess-input", Input)
+        guess_input.value = "regen"
+        await pilot.click("#add-button")
+        await pilot.pause()
+
+        # Cycling a tile must NOT emit telemetry; cycle 'e' -> o -> x so 'pixel' fits
+        await pilot.click("#tile-0-3")
+        await pilot.pause()
+        await pilot.click("#tile-0-3")
+        await pilot.pause()
+
+        table = app.query_one("#suggestions-table", DataTable)
+        table.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        await pilot.click("#remove-0")
+        await pilot.pause()
+
+        guess_input.value = "stern"
+        await pilot.click("#add-button")
+        await pilot.pause()
+        await pilot.click("#undo-button")
+        await pilot.pause()
+
+        guess_input.value = "crane"
+        await pilot.click("#add-button")
+        await pilot.pause()
+        await pilot.click("#reset-button")
+        await pilot.pause()
+
+        app.query_one("#lang-select", Select).value = "en"
+        await pilot.pause()
+        app.query_one("#ascii-checkbox", Checkbox).value = False
+        await pilot.pause()
+
+        await pilot.press("n")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+def test_tui_telemetry_emits_metadata_only_events_and_omits_tile_clicks() -> None:
+    sent: list[HttpRequestSpec] = []
+    client = TelemetryClient(
+        frontend="tui",
+        mode="background",
+        config=TelemetryConfig(
+            posthog=ProviderConfig("https://us.i.posthog.com", "phc_tui"),
+        ),
+        sync_sender=lambda spec, _timeout: sent.append(spec),
+        environ={},
+    )
+
+    asyncio.run(_exercise_tui_telemetry_flow(client))
+    client.flush(timeout=1.0)
+
+    event_names = [spec.payload["event"] for spec in sent]
+    expected_events = {
+        "app_started",
+        "dictionary_loaded",
+        "guess_submitted",
+        "suggestion_selected",
+        "guess_removed",
+        "guess_undone",
+        "session_reset",
+        "settings_changed",
+        "release_notes_opened",
+    }
+    assert expected_events <= set(event_names)
+    assert "tile_cycled" not in event_names
+
+    serialized = json.dumps([spec.payload for spec in sent])
+    for secret_word in ("regen", "stern", "crane", "pixel", "eitel"):
+        assert secret_word not in serialized
+
+    selected_event = next(
+        spec.payload for spec in sent if spec.payload["event"] == "suggestion_selected"
+    )
+    assert selected_event["properties"]["frontend"] == "tui"
+    assert isinstance(selected_event["properties"]["rank"], int)
+
+
+def test_tui_telemetry_dictionary_error_and_broken_sender_resilience() -> None:
+    def failing_loader(_lang: str, _wordlength: int, *, asciionly: bool) -> list[Word]:
+        _ = asciionly
+        msg = "offline"
+        raise ConnectionError(msg)
+
+    sent: list[HttpRequestSpec] = []
+
+    def flaky_sender(spec: HttpRequestSpec, _timeout: float) -> None:
+        sent.append(spec)
+        msg = "telemetry network down"
+        raise RuntimeError(msg)
+
+    client = TelemetryClient(
+        frontend="tui",
+        mode="background",
+        config=TelemetryConfig(
+            openpanel=ProviderConfig("https://api.openpanel.dev", "op_tui"),
+        ),
+        sync_sender=flaky_sender,
+        environ={},
+    )
+
+    async def run() -> None:
+        app = WordleGuruTUI(dict_loader=failing_loader, telemetry=client)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            status = app.query_one("#status-bar", Static)
+            assert "Dictionary error: offline" in str(status.render())
+
+    asyncio.run(run())
+    client.flush(timeout=1.0)
+
+    failed_events = [
+        spec.payload["payload"]
+        for spec in sent
+        if spec.payload["payload"]["name"] == "dictionary_load_failed"
+    ]
+    assert len(failed_events) == 1
+    assert failed_events[0]["properties"]["error_type"] == "ConnectionError"

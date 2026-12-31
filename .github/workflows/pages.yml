@@ -77,10 +77,23 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Generate version and release notes metadata
+      - name: Generate version, release notes, and telemetry metadata
         shell: bash
+        env:
+          CHANNEL: ${{ steps.channel.outputs.name }}
+          CI_OPENPANEL_URL: ${{ vars.WORDLE_GURU_OPENPANEL_URL }}
+          CI_OPENPANEL_TOKEN: ${{ secrets.WORDLE_GURU_OPENPANEL_TOKEN || vars.WORDLE_GURU_OPENPANEL_TOKEN }}
+          CI_POSTHOG_URL: ${{ vars.WORDLE_GURU_POSTHOG_URL }}
+          CI_POSTHOG_TOKEN: ${{ secrets.WORDLE_GURU_POSTHOG_TOKEN || vars.WORDLE_GURU_POSTHOG_TOKEN }}
         run: |
           set -euo pipefail
+          if [[ "${CHANNEL}" == "release" || "${CHANNEL}" == "prerelease" ]]; then
+            export WORDLE_GURU_OPENPANEL_URL="${CI_OPENPANEL_URL}"
+            export WORDLE_GURU_OPENPANEL_TOKEN="${CI_OPENPANEL_TOKEN}"
+            export WORDLE_GURU_POSTHOG_URL="${CI_POSTHOG_URL}"
+            export WORDLE_GURU_POSTHOG_TOKEN="${CI_POSTHOG_TOKEN}"
+            export WORDLE_GURU_DEPLOY_CHANNEL="${CHANNEL}"
+          fi
           tmp_dist="$(mktemp -d)"
           trap 'rm -rf "$tmp_dist"' EXIT
           uv build --wheel --out-dir "$tmp_dist"
